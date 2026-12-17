@@ -1,0 +1,76 @@
+// Moving cards. The page is redrawn from scratch after every move, so nothing would move by
+// itself: a card would just vanish from one place and appear in another. To show the movement:
+//   1. BEFORE the redraw we note where the card starts (its rectangle on the screen),
+//   2. AFTER the redraw we find where it ended up,
+//   3. a copy of the card flies between the two (the Web Animations API: el.animate()).
+// Cards that are new in a row (the Draw Line refilling, a card arriving in your hand) also
+// slide in, with the "enter" CSS class.
+
+export const reduceMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+export const FLY_MS = 550;
+
+interface Flight {
+  from: DOMRect;
+  image: string | null;          // the card's picture; null = face down (a hidden card)
+  to: () => Element | null;      // where it lands, looked up after the redraw
+}
+
+let planned: Flight[] = [];
+
+/** Note a card that is about to move (call it BEFORE the page is redrawn). */
+export function plan(from: Element | null, image: string | null, to: () => Element | null) {
+  if (!from || reduceMotion()) return;
+  const rect = from.getBoundingClientRect();
+  if (!rect.width) return;
+  planned.push({ from: rect, image, to });
+}
+
+/** Fly the planned cards (call it AFTER the redraw). */
+export function fly() {
+  const flights = planned;
+  planned = [];
+  // a card shown big or a player being inspected covers the table: nothing flies over it
+  if (document.querySelector(".inspector, .overlay.viewer")) return;
+  for (const f of flights) {
+    const target = f.to();
+    if (!target) continue;
+    const to = target.getBoundingClientRect();
+    if (!to.width) continue;
+    // the flying copy is as big as the card was; it shrinks or grows to the landing spot
+    const w = f.from.width, hgt = f.from.height;
+    const ghost = document.createElement("div");
+    ghost.className = `flying${f.image ? "" : " back"}`;
+    Object.assign(ghost.style, { left: `${f.from.left}px`, top: `${f.from.top}px`, width: `${w}px`, height: `${hgt}px` });
+    if (f.image) {
+      const img = document.createElement("img");
+      img.src = f.image;
+      img.alt = "";
+      ghost.append(img);
+    }
+    document.body.append(ghost);
+    // aim at the middle of the landing spot, at the size of a card there (at most the spot's size)
+    const scale = Math.min(1.2, Math.max(0.35, Math.min(to.width / w, to.height / hgt)));
+    const dx = to.left + to.width / 2 - (f.from.left + w / 2);
+    const dy = to.top + to.height / 2 - (f.from.top + hgt / 2);
+    const lift = Math.min(60, Math.hypot(dx, dy) / 4);   // a small arc: up a little in the middle
+    ghost.animate([
+      { transform: "translate(0, 0) scale(1) rotate(0deg)", opacity: 1 },
+      { transform: `translate(${dx / 2}px, ${dy / 2 - lift}px) scale(${(1 + scale) / 2}) rotate(${dx > 0 ? 6 : -6}deg)`, opacity: 1, offset: 0.5 },
+      { transform: `translate(${dx}px, ${dy}px) scale(${scale}) rotate(0deg)`, opacity: 0.6 },
+    ], { duration: FLY_MS, easing: "cubic-bezier(.3,.7,.3,1)" }).finished.finally(() => ghost.remove());
+  }
+}
+
+/** Which positions of `now` hold cards that were not in `before` (counting copies: two Gatto, one new). */
+export function fresh(before: string[] | null, now: string[]): Set<number> {
+  const out = new Set<number>();
+  if (!before || reduceMotion()) return out;   // the first drawing: nothing "arrives"
+  const left = new Map<string, number>();
+  for (const c of before) left.set(c, (left.get(c) ?? 0) + 1);
+  now.forEach((c, i) => {
+    const n = left.get(c) ?? 0;
+    if (n > 0) left.set(c, n - 1);
+    else out.add(i);
+  });
+  return out;
+}

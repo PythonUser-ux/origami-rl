@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Trained networks and Lab runs (large; re-created by training). The exported copies
+# the web version uses are in web/ais.
+models/
+runs/
+checkpoints/
+*.pt
+.refresh_state.json
+
+# Published material of the real game: never in this repository
+assets/cards/
+assets/source/
+assets/retake.txt
+docs/RULES.md
+# sounds of unknown licence
+assets/sounds/
+
+# Private pages (sent to specific people only)
+web/pages/
+
+node_modules/

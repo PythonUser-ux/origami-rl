@@ -1,0 +1,7 @@
+# Project-wide configuration read by Python tools.
+
+[tool.pytest.ini_options]
+# Add the project root to Python's import path during tests,
+# so `import origami_rl` works from inside tests/.
+pythonpath = ["."]
+testpaths = ["tests"]

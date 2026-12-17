@@ -1,0 +1,555 @@
+{
+ "Pesciolino": {
+  "subject": "a small fish",
+  "paper": "deep teal",
+  "background": "pale aqua",
+  "english": "Small Fish",
+  "family": "sea"
+ },
+ "Conchiglia": {
+  "subject": "a seashell",
+  "paper": "deep teal",
+  "background": "pale aqua",
+  "english": "Seashell",
+  "family": "sea"
+ },
+ "Squalo": {
+  "subject": "a shark",
+  "paper": "deep teal",
+  "background": "pale aqua",
+  "english": "Shark",
+  "family": "sea"
+ },
+ "Granchio": {
+  "subject": "a crab",
+  "paper": "deep teal",
+  "background": "pale aqua",
+  "english": "Crab",
+  "family": "sea"
+ },
+ "Delfino": {
+  "subject": "a dolphin",
+  "paper": "deep teal",
+  "background": "pale aqua",
+  "english": "Dolphin",
+  "family": "sea"
+ },
+ "Balena": {
+  "subject": "a whale",
+  "paper": "deep teal",
+  "background": "pale aqua",
+  "english": "Whale",
+  "family": "sea"
+ },
+ "Razza": {
+  "subject": "a manta ray",
+  "paper": "deep teal",
+  "background": "pale aqua",
+  "english": "Manta Ray",
+  "family": "sea"
+ },
+ "Calamaro": {
+  "subject": "a squid",
+  "paper": "deep teal",
+  "background": "pale aqua",
+  "english": "Squid",
+  "family": "sea"
+ },
+ "Gatto": {
+  "subject": "a cat",
+  "paper": "terracotta",
+  "background": "warm cream",
+  "english": "Cat",
+  "family": "farm"
+ },
+ "Procione": {
+  "subject": "a raccoon",
+  "paper": "terracotta",
+  "background": "warm cream",
+  "english": "Raccoon",
+  "family": "farm"
+ },
+ "Pecora": {
+  "subject": "a sheep",
+  "paper": "terracotta",
+  "background": "warm cream",
+  "english": "Sheep",
+  "family": "farm"
+ },
+ "Maiale": {
+  "subject": "a pig",
+  "paper": "terracotta",
+  "background": "warm cream",
+  "english": "Pig",
+  "family": "farm"
+ },
+ "Cane": {
+  "subject": "a dog",
+  "paper": "terracotta",
+  "background": "warm cream",
+  "english": "Dog",
+  "family": "farm"
+ },
+ "Coniglio": {
+  "subject": "a rabbit",
+  "paper": "terracotta",
+  "background": "warm cream",
+  "english": "Rabbit",
+  "family": "farm"
+ },
+ "Volpe": {
+  "subject": "a fox",
+  "paper": "terracotta",
+  "background": "warm cream",
+  "english": "Fox",
+  "family": "farm"
+ },
+ "Pulcino": {
+  "subject": "a chick",
+  "paper": "slate blue",
+  "background": "pale sky blue",
+  "english": "Chick",
+  "family": "sky"
+ },
+ "Pappagallo": {
+  "subject": "a parrot",
+  "paper": "slate blue",
+  "background": "pale sky blue",
+  "english": "Parrot",
+  "family": "sky"
+ },
+ "Gufo": {
+  "subject": "an owl",
+  "paper": "slate blue",
+  "background": "pale sky blue",
+  "english": "Owl",
+  "family": "sky"
+ },
+ "Colomba": {
+  "subject": "a dove",
+  "paper": "slate blue",
+  "background": "pale sky blue",
+  "english": "Dove",
+  "family": "sky"
+ },
+ "Gallina": {
+  "subject": "a hen",
+  "paper": "slate blue",
+  "background": "pale sky blue",
+  "english": "Hen",
+  "family": "sky"
+ },
+ "Gazza": {
+  "subject": "a magpie",
+  "paper": "slate blue",
+  "background": "pale sky blue",
+  "english": "Magpie",
+  "family": "sky"
+ },
+ "Aquila": {
+  "subject": "an eagle",
+  "paper": "slate blue",
+  "background": "pale sky blue",
+  "english": "Eagle",
+  "family": "sky"
+ },
+ "Avvoltoio": {
+  "subject": "a vulture",
+  "paper": "slate blue",
+  "background": "pale sky blue",
+  "english": "Vulture",
+  "family": "sky"
+ },
+ "Scimmia": {
+  "subject": "a monkey",
+  "paper": "ochre yellow",
+  "background": "light sand",
+  "english": "Monkey",
+  "family": "savannah"
+ },
+ "Elefante": {
+  "subject": "an elephant",
+  "paper": "ochre yellow",
+  "background": "light sand",
+  "english": "Elephant",
+  "family": "savannah"
+ },
+ "Rinoceronte": {
+  "subject": "a rhinoceros",
+  "paper": "ochre yellow",
+  "background": "light sand",
+  "english": "Rhinoceros",
+  "family": "savannah"
+ },
+ "Ghepardo": {
+  "subject": "a cheetah",
+  "paper": "ochre yellow",
+  "background": "light sand",
+  "english": "Cheetah",
+  "family": "savannah"
+ },
+ "Serpente": {
+  "subject": "a snake",
+  "paper": "ochre yellow",
+  "background": "light sand",
+  "english": "Snake",
+  "family": "savannah"
+ },
+ "Zebra": {
+  "subject": "a zebra",
+  "paper": "ochre yellow",
+  "background": "light sand",
+  "english": "Zebra",
+  "family": "savannah"
+ },
+ "Gorilla": {
+  "subject": "a gorilla",
+  "paper": "ochre yellow",
+  "background": "light sand",
+  "english": "Gorilla",
+  "family": "savannah"
+ },
+ "Leone": {
+  "subject": "a lion",
+  "paper": "ochre yellow",
+  "background": "light sand",
+  "english": "Lion",
+  "family": "savannah"
+ },
+ "Mosca": {
+  "subject": "a fly",
+  "paper": "leaf green",
+  "background": "pale mint",
+  "english": "Fly",
+  "family": "lawn"
+ },
+ "Bruco": {
+  "subject": "a caterpillar",
+  "paper": "leaf green",
+  "background": "pale mint",
+  "english": "Caterpillar",
+  "family": "lawn"
+ },
+ "Formica": {
+  "subject": "an ant",
+  "paper": "leaf green",
+  "background": "pale mint",
+  "english": "Ant",
+  "family": "lawn"
+ },
+ "Grillo": {
+  "subject": "a cricket",
+  "paper": "leaf green",
+  "background": "pale mint",
+  "english": "Cricket",
+  "family": "lawn"
+ },
+ "Ragno": {
+  "subject": "a spider",
+  "paper": "leaf green",
+  "background": "pale mint",
+  "english": "Spider",
+  "family": "lawn"
+ },
+ "Ape": {
+  "subject": "a bee",
+  "paper": "leaf green",
+  "background": "pale mint",
+  "english": "Bee",
+  "family": "lawn"
+ },
+ "Farfalla": {
+  "subject": "a butterfly",
+  "paper": "leaf green",
+  "background": "pale mint",
+  "english": "Butterfly",
+  "family": "lawn"
+ },
+ "Stegosauro": {
+  "subject": "a stegosaurus",
+  "paper": "chestnut brown",
+  "background": "light stone grey",
+  "english": "Stegosaurus",
+  "family": "dinosaurs"
+ },
+ "Velociraptor": {
+  "subject": "a velociraptor",
+  "paper": "chestnut brown",
+  "background": "light stone grey",
+  "english": "Velociraptor",
+  "family": "dinosaurs"
+ },
+ "Brontosauro": {
+  "subject": "a brontosaurus",
+  "paper": "chestnut brown",
+  "background": "light stone grey",
+  "english": "Brontosaurus",
+  "family": "dinosaurs"
+ },
+ "Mesosauro": {
+  "subject": "a mesosaurus, a small swimming reptile",
+  "paper": "chestnut brown",
+  "background": "light stone grey",
+  "english": "Mesosaurus",
+  "family": "dinosaurs"
+ },
+ "Triceratopo": {
+  "subject": "a triceratops",
+  "paper": "chestnut brown",
+  "background": "light stone grey",
+  "english": "Triceratops",
+  "family": "dinosaurs"
+ },
+ "Pterodattilo": {
+  "subject": "a pterodactyl",
+  "paper": "chestnut brown",
+  "background": "light stone grey",
+  "english": "Pterodactyl",
+  "family": "dinosaurs"
+ },
+ "Tirannosauro": {
+  "subject": "a tyrannosaurus",
+  "paper": "chestnut brown",
+  "background": "light stone grey",
+  "english": "Tyrannosaurus",
+  "family": "dinosaurs"
+ },
+ "Piranha": {
+  "subject": "a piranha",
+  "paper": "magenta",
+  "background": "pale pink",
+  "english": "Piranha",
+  "family": "exotic"
+ },
+ "Ara": {
+  "subject": "a macaw",
+  "paper": "magenta",
+  "background": "pale pink",
+  "english": "Macaw",
+  "family": "exotic"
+ },
+ "Bradipo": {
+  "subject": "a sloth",
+  "paper": "magenta",
+  "background": "pale pink",
+  "english": "Sloth",
+  "family": "exotic"
+ },
+ "Caimano": {
+  "subject": "a caiman",
+  "paper": "magenta",
+  "background": "pale pink",
+  "english": "Caiman",
+  "family": "exotic"
+ },
+ "Anaconda": {
+  "subject": "an anaconda",
+  "paper": "magenta",
+  "background": "pale pink",
+  "english": "Anaconda",
+  "family": "exotic"
+ },
+ "Formichiere": {
+  "subject": "an anteater",
+  "paper": "magenta",
+  "background": "pale pink",
+  "english": "Anteater",
+  "family": "exotic"
+ },
+ "Rana dorata": {
+  "subject": "a golden frog",
+  "paper": "magenta",
+  "background": "pale pink",
+  "english": "Golden Frog",
+  "family": "exotic"
+ },
+ "Fenice": {
+  "subject": "a phoenix",
+  "paper": "violet",
+  "background": "pale lavender",
+  "english": "Phoenix",
+  "family": "legendary"
+ },
+ "Leprecauno": {
+  "subject": "a leprechaun",
+  "paper": "violet",
+  "background": "pale lavender",
+  "english": "Leprechaun",
+  "family": "legendary"
+ },
+ "Volpe a nove code": {
+  "subject": "a nine-tailed fox",
+  "paper": "violet",
+  "background": "pale lavender",
+  "english": "Nine-Tailed Fox",
+  "family": "legendary"
+ },
+ "Unicorno": {
+  "subject": "a unicorn",
+  "paper": "violet",
+  "background": "pale lavender",
+  "english": "Unicorn",
+  "family": "legendary"
+ },
+ "Kappa": {
+  "subject": "a kappa, the Japanese river creature",
+  "paper": "violet",
+  "background": "pale lavender",
+  "english": "Kappa",
+  "family": "legendary"
+ },
+ "Drago": {
+  "subject": "a dragon",
+  "paper": "violet",
+  "background": "pale lavender",
+  "english": "Dragon",
+  "family": "legendary"
+ },
+ "Oni": {
+  "subject": "an oni, a Japanese ogre",
+  "paper": "violet",
+  "background": "pale lavender",
+  "english": "Oni",
+  "family": "legendary"
+ },
+ "Spettro": {
+  "subject": "a ghost",
+  "paper": "violet",
+  "background": "pale lavender",
+  "english": "Ghost",
+  "family": "legendary"
+ },
+ "Lepre artica": {
+  "subject": "an arctic hare",
+  "paper": "icy white and pale blue",
+  "background": "light blue-grey",
+  "english": "Arctic Hare",
+  "family": "polar"
+ },
+ "Volpe artica": {
+  "subject": "an arctic fox",
+  "paper": "icy white and pale blue",
+  "background": "light blue-grey",
+  "english": "Arctic Fox",
+  "family": "polar"
+ },
+ "Foca": {
+  "subject": "a seal",
+  "paper": "icy white and pale blue",
+  "background": "light blue-grey",
+  "english": "Seal",
+  "family": "polar"
+ },
+ "Pinguino": {
+  "subject": "a penguin",
+  "paper": "icy white and pale blue",
+  "background": "light blue-grey",
+  "english": "Penguin",
+  "family": "polar"
+ },
+ "Orso polare": {
+  "subject": "a polar bear",
+  "paper": "icy white and pale blue",
+  "background": "light blue-grey",
+  "english": "Polar Bear",
+  "family": "polar"
+ },
+ "Lupo bianco": {
+  "subject": "a white wolf",
+  "paper": "icy white and pale blue",
+  "background": "light blue-grey",
+  "english": "White Wolf",
+  "family": "polar"
+ },
+ "Renna": {
+  "subject": "a reindeer",
+  "paper": "icy white and pale blue",
+  "background": "light blue-grey",
+  "english": "Reindeer",
+  "family": "polar"
+ },
+ "Tricheco": {
+  "subject": "a walrus",
+  "paper": "icy white and pale blue",
+  "background": "light blue-grey",
+  "english": "Walrus",
+  "family": "polar"
+ },
+ "Ninja": {
+  "subject": "a ninja figure",
+  "paper": "red and gold",
+  "background": "warm off-white",
+  "english": "Ninja",
+  "family": "character"
+ },
+ "Attore": {
+  "subject": "a kabuki actor figure",
+  "paper": "red and gold",
+  "background": "warm off-white",
+  "english": "Actor",
+  "family": "character"
+ },
+ "Geisha": {
+  "subject": "a geisha with a fan figure",
+  "paper": "red and gold",
+  "background": "warm off-white",
+  "english": "Geisha",
+  "family": "character"
+ },
+ "Monaco": {
+  "subject": "a buddhist monk figure",
+  "paper": "red and gold",
+  "background": "warm off-white",
+  "english": "Monk",
+  "family": "character"
+ },
+ "Lottatore di sumo": {
+  "subject": "a sumo wrestler figure",
+  "paper": "red and gold",
+  "background": "warm off-white",
+  "english": "Sumo Wrestler",
+  "family": "character"
+ },
+ "Nobile": {
+  "subject": "a noble lord in court robes figure",
+  "paper": "red and gold",
+  "background": "warm off-white",
+  "english": "Noble",
+  "family": "character"
+ },
+ "Musicista": {
+  "subject": "a musician playing a shamisen figure",
+  "paper": "red and gold",
+  "background": "warm off-white",
+  "english": "Musician",
+  "family": "character"
+ },
+ "Pescatore": {
+  "subject": "a fisherman with a rod figure",
+  "paper": "red and gold",
+  "background": "warm off-white",
+  "english": "Fisherman",
+  "family": "character"
+ },
+ "Samurai": {
+  "subject": "a samurai figure",
+  "paper": "red and gold",
+  "background": "warm off-white",
+  "english": "Samurai",
+  "family": "character"
+ },
+ "Mercante": {
+  "subject": "a merchant with a sack of goods figure",
+  "paper": "red and gold",
+  "background": "warm off-white",
+  "english": "Merchant",
+  "family": "character"
+ },
+ "Carta di riso": {
+  "subject": "a neatly folded square sheet of rice paper, slightly translucent",
+  "paper": "off-white rice",
+  "background": "light warm grey",
+  "english": "Rice Paper",
+  "family": "rice"
+ }
+}

@@ -1,0 +1,11 @@
+# Numerical arrays: observations and action masks are numpy arrays
+numpy>=1.24
+# Standard RL environment interface (reset/step/observation_space/action_space)
+gymnasium>=0.29
+# Test runner
+pytest>=7.0
+# PyTorch: neural networks for the learning agent.
+# CPU-only version (smaller download):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch>=2.0
+pygame-ce>=2.5        # only for the game window (origami_rl/gui.py)
