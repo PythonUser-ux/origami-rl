@@ -523,21 +523,22 @@ def test_the_league_plays_more_against_the_opponents_it_beats_least():
     from types import SimpleNamespace
     from origami_rl.training.lab import LEAGUE_KEEP, League
     league = League()
-    assert [m["key"] for m in league.members] == ["self", "greedy", "random"]
+    assert [m["key"] for m in league.members] == ["self", "greedy"]   # (no Random)
     for update in range(0, 20 * (LEAGUE_KEEP + 2), 20):   # more snapshots than it keeps
         league.add_snapshot(update, {"w": torch.zeros(1)})
     keys = [m["key"] for m in league.members]
     assert len(league.past) == LEAGUE_KEEP and "@0" not in keys and "@180" in keys
-    # it beats Random every time and loses to Greedy every time
+    # it beats its oldest snapshot every time and loses to Greedy every time
     seeds = list(range(400))
-    picks = {seed: ("random" if seed % 2 else "greedy") for seed in seeds}
+    picks = {seed: (0 if seed % 2 else "greedy") for seed in seeds}
     games = [SimpleNamespace(final_reward=1.0 if seed % 2 else -1.0) for seed in seeds]
     league.record(picks, seeds, games)
     win = {m["key"]: m["win"] for m in league.members}
-    assert win["random"] > 0.99 and win["greedy"] < 0.01 and win["self"] == 0.5
+    assert win[league.snapshots[0][0]] > 0.99 and win["greedy"] < 0.01 and win["self"] == 0.5
     chosen = list(league.picks(list(range(2000)), np.random.default_rng(0)).values())
-    assert chosen.count("greedy") > 10 * chosen.count("random")   # the hard one, far more
-    assert set(chosen) >= {"self", "random", 0, LEAGUE_KEEP - 1}  # (every member, some games)
+    assert "random" not in chosen
+    assert chosen.count("greedy") > 10 * chosen.count(0)          # the hard one, far more
+    assert set(chosen) >= {"self", "greedy", 0, LEAGUE_KEEP - 1}  # (every member, some games)
 
 
 def test_a_training_with_a_league(tmp_path):

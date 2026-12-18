@@ -184,7 +184,7 @@ class Settings:
     margin_bonus: float = 0.01    # extra reward per point ahead of the best opponent
     practice: str = "random"      # who it plays against while learning: random, greedy,
                                   # "self" (copies of its own network: self-play),
-                                  # "league" (a pool: itself, Greedy, Random and its own
+                                  # "league" (a pool: itself, Greedy and its own
                                   # snapshots; see League), or
                                   # "ai:<id>" (a saved AI trained for the same conditions)
     eval_every: int = 10          # test it every this many updates...
@@ -210,7 +210,7 @@ PAST_KEEP = 10       # ...keeping the latest this many
 
 LEAGUE_EVERY = 20    # practice "league": a snapshot of the AI every this many updates...
 LEAGUE_KEEP = 8      # ...keeping the latest this many
-LEAGUE_FIXED = ("self", "greedy", "random")   # always in the league
+LEAGUE_FIXED = ("self", "greedy")   # always in the league (not Random: too easy to teach much)
 LEAGUE_STEP = 0.1    # how fast a win rate follows new games (see League.record)
 LEAGUE_FLOOR = 0.02  # even an opponent beaten every time keeps a few games
 
@@ -230,7 +230,7 @@ class League:
     practising the exercises you get wrong rather than those you already know."""
 
     def __init__(self):
-        # each member: its key ("self", "greedy", "random" or "@<update>": a snapshot),
+        # each member: its key ("self", "greedy" or "@<update>": a snapshot),
         # the AI's win rate against it (unknown at first: 50%) and the games played
         self.members = [{"key": key, "win": 0.5, "games": 0} for key in LEAGUE_FIXED]
         self.snapshots: list[tuple[str, dict]] = []   # (key, weights), oldest first
@@ -253,7 +253,7 @@ class League:
         return [(1 - m["win"]) ** 2 + LEAGUE_FLOOR for m in self.members]
 
     def picks(self, seeds: list[int], rng) -> dict:
-        """{seed: opponent} for this update's games: "self", "greedy", "random", or a
+        """{seed: opponent} for this update's games: "self", "greedy" or a
         number (that snapshot, as in self.past). Drawn with the weights above."""
         weights = self.weights()
         total = sum(weights)
