@@ -209,7 +209,14 @@ def table_colour(photo: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 # Cards cut the older way (light pixels, extreme corners): in their family photo the
 # coloured strip touches the neighbouring card, and the fitted sides lost it.
-OLD_WAY = {"Conchiglia", "Granchio", "Razza", "Lepre artica"}
+OLD_WAY = {"Conchiglia", "Granchio", "Razza"}
+# Cards whose corners are given by hand (photo pixels: top-left, top-right, bottom-right,
+# bottom-left as they appear in the photo), measured on the photo: the card touches the
+# photo's edge or its neighbours, and no way of finding it gets every side right.
+MANUAL_CORNERS = {
+    "Lepre artica": [(668, 296), (855, 295), (857, 590), (667, 590)],    # polar.jpg
+    "Attore giallo": [(20, 460), (305, 458), (306, 643), (20, 645)],     # characters_1.jpg
+}
 
 TABLE_DISTANCE = 6   # a pixel this many "typical variations" away from the table: card...
 TABLE_MAX = 80       # ...but never needing more than this (0-255): a marble with bright
@@ -408,11 +415,14 @@ def save_card(photo, name, box, sideways, alpha, light=LIGHT, from_top=None, tab
     width = min(width, photo.shape[0] - left)    # boxes may reach past the photo's edge
     height = min(height, photo.shape[1] - top)
     pixels_in_box = photo[left:left + width, top:top + height]
-    if name in OLD_WAY:
-        quad = corners(card_region(opening(pixels_in_box.mean(axis=2) > light, OPENING)))
+    if name in MANUAL_CORNERS:                    # (already in photo coordinates)
+        quad = np.array(MANUAL_CORNERS[name], dtype=float)
     else:
-        quad = find_quad(pixels_in_box, light, table)
-    quad = quad + (left, top)                     # back to photo coordinates
+        if name in OLD_WAY:
+            quad = corners(card_region(opening(pixels_in_box.mean(axis=2) > light, OPENING)))
+        else:
+            quad = find_quad(pixels_in_box, light, table)
+        quad = quad + (left, top)                 # back to photo coordinates
     if from_top:
         quad = bottom_from_top(quad, from_top)
     pixels = enhance(straighten(photo, quad, sideways))
