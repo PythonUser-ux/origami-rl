@@ -207,6 +207,10 @@ def table_colour(photo: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return colour, np.median(np.abs(border - colour), axis=0) + 1
 
 
+# Cards cut the older way (light pixels, extreme corners): in their family photo the
+# coloured strip touches the neighbouring card, and the fitted sides lost it.
+OLD_WAY = {"Conchiglia", "Granchio", "Razza", "Lepre artica"}
+
 TABLE_DISTANCE = 6   # a pixel this many "typical variations" away from the table: card...
 TABLE_MAX = 80       # ...but never needing more than this (0-255): a marble with bright
                      # veins varies a lot, and pale card areas (a grey shadow) would be lost
@@ -404,7 +408,11 @@ def save_card(photo, name, box, sideways, alpha, light=LIGHT, from_top=None, tab
     width = min(width, photo.shape[0] - left)    # boxes may reach past the photo's edge
     height = min(height, photo.shape[1] - top)
     pixels_in_box = photo[left:left + width, top:top + height]
-    quad = find_quad(pixels_in_box, light, table) + (left, top)   # back to photo coordinates
+    if name in OLD_WAY:
+        quad = corners(card_region(opening(pixels_in_box.mean(axis=2) > light, OPENING)))
+    else:
+        quad = find_quad(pixels_in_box, light, table)
+    quad = quad + (left, top)                     # back to photo coordinates
     if from_top:
         quad = bottom_from_top(quad, from_top)
     pixels = enhance(straighten(photo, quad, sideways))
