@@ -16,6 +16,7 @@ import copy
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
@@ -40,14 +41,18 @@ from origami_rl.engine.state import (
 )
 from origami_rl.env.actions import ActionTable
 from origami_rl.env.observation import Observer
-from origami_rl.i18n import as_opponent, get_language, next_language, set_language, t
+from origami_rl.i18n import LANGUAGES, as_opponent, get_language, next_language, set_language, t
 from origami_rl.play import describe_action, describe_decision
-from origami_rl.gui_lab import LabScreen
+from origami_rl.gui_lab import LabScreen, set_lab_width
 from origami_rl.gui_setup import SetupScreen, Settings
+from origami_rl import gui_tutorial
+from origami_rl import gui_deal
 from origami_rl.sounds import Sounds
 
 YOU, OPPONENT = 0, 1
 CARD_DIR = Path("assets/cards")
+OBJECTIVE_DIR = Path("assets/objectives")   # photos of the Objective cards: <key>.jpg
+OBJ_ROWS = 3   # rows of Objective cards in sight (6 cards); the mouse wheel: the others
 
 # --- Window layout (pixels) --------------------------------------------------------
 WIDTH, HEIGHT = 1440, 900
@@ -90,6 +95,22 @@ class DrawTake:
     card None: the top discard (Mercante rosso: it counts as a Draw Line card)."""
     card: Card | None
 
+_NAME_TAG = re.compile("\x01(\\d+)\x02")   # a player's name in a log line (Controller._tag)
+
+
+def in_every_language(make) -> dict:
+    """{language: text} for every language: make() is called once in each one."""
+    current = get_language()
+    try:
+        texts = {}
+        for language in LANGUAGES:
+            set_language(language)
+            texts[language] = make()
+        return texts
+    finally:
+        set_language(current)   # back to the one in use
+
+
 class Controller:
     """Runs one game: your choices, the opponent's choices, forced moves, and a log."""
 
@@ -129,9 +150,30 @@ class Controller:
         # Farfalla played by you: None, or {"target": the seat whose hand you see (None
         # while you choose, with 3+ players)}. The game waits while it is open.
         self.peek: dict | None = None
-        self.log: list[str] = [t("new_game", seed=seed) + " " +
-                               (t("you_start") if self.state.starting_player == YOU
-                                else t("opponent_starts"))]
+        # The moves list: each line written in EVERY language when it happens, so that
+        # switching language (L) also changes the lines already written. self.log gives
+        # them in the language in use now.
+        # Player names go in as tags (_tag), filled in when the log is read: a name changed
+        # later shows in the lines already written too.
+        self._log: list[dict] = [in_every_language(
+            lambda: t("new_game", seed=seed) + " " + (
+                t("you_start") if self.state.starting_player == YOU
+                else t("player_starts", name=self._tag(self.state.starting_player))))]
+
+    @staticmethod
+    def _tag(seat: int) -> str:
+        """A player's name in a log line: replaced by the name in use when it is shown."""
+        return f"\x01{seat}\x02"
+
+    @property
+    def log(self) -> list[str]:
+        language = get_language()
+        return [_NAME_TAG.sub(lambda m: self.name(int(m.group(1))), line[language])
+                for line in self._log]
+
+    @log.setter
+    def log(self, lines: list[str]) -> None:   # plain texts: the same in every language
+        self._log = [dict.fromkeys(LANGUAGES, line) for line in lines]
 
     @property
     def over(self) -> bool:
@@ -169,10 +211,10 @@ class Controller:
 
     def _apply(self, action: Action, who: int) -> bool:
         """Make a move. True if it can still be undone (yours, and nothing hidden came out)."""
-        text = describe_action(action, self.state)
-        if who != YOU:
-            text = as_opponent(text)
-        self.log.append(f"{self.name(who)}: {text}")
+        def line():
+            text = describe_action(action, self.state)
+            return f"{self._tag(who)}: {as_opponent(text) if who != YOU else text}"
+        self._log.append(in_every_language(line))
         before = self._hidden()
         apply_action(self.state, action)
         private = who == YOU and self._hidden() == before and not self.state.game_over
@@ -196,7 +238,7 @@ class Controller:
         if not self.can_undo():
             return
         self.state, log = self.undo_stack.pop()
-        self.log = log + [t("undo_log")]
+        self._log = log + [in_every_language(lambda: t("undo_log"))]
 
     def _check_look(self) -> None:
         """After a move: did a Farfalla let YOU look at a hand? (2 players: the only
@@ -212,24 +254,30 @@ class Controller:
     def look_at(self, seat: int) -> None:
         """Farfalla: show this opponent's hand (until you close it)."""
         self.peek = {"target": seat}
-        self.log.append(f"{t('you')}: {t('look_log', name=self.name(seat))}")
+        self._log.append(in_every_language(
+            lambda: f"{t('you')}: {t('look_log', name=self._tag(seat))}"))
 
     def stop_looking(self) -> None:
         self.peek = None
 
     def name(self, seat: int) -> str:
-        """'You', 'Opponent' (2 players) or 'Opponent 2' (more players)."""
+        """'You', the name you gave, or else the AI's own name ('Greedy', a Lab AI's name),
+        numbered when two seats would have the same one ('Greedy 1', 'Greedy 2')."""
         if seat == YOU:
             return t("you")
         if seat in self.custom_names:
             return self.custom_names[seat]
-        base = t("opponent") if self.state.num_players == 2 else f"{t('opponent')} {seat}"
-        label = self.ai_names.get(seat) or t(f"opponent_{self.kinds[seat]}")
-        return f"{base} ({label})"
+        label = self.ai_label(seat)
+        same = [s for s in self.kinds if s not in self.custom_names and self.ai_label(s) == label]
+        return label if len(same) == 1 else f"{label} {same.index(seat) + 1}"
+
+    def ai_label(self, seat: int) -> str:
+        """The AI at this seat: a Lab AI's name, or 'Random' / 'Greedy' (translated)."""
+        return self.ai_names.get(seat) or t(f"opponent_{self.kinds[seat]}")
 
     def choose(self, action: Action) -> None:
         """You picked an action (must be legal)."""
-        saved = (self._copy_state(), list(self.log))
+        saved = (self._copy_state(), list(self._log))
         if self._apply(action, YOU):
             self.undo_stack.append(saved)
             del self.undo_stack[:-30]
@@ -352,11 +400,12 @@ class Images:
         """Something was drawn over the cards here (it stays on top after sharpen)."""
         self.drawn.append(("overlay", pygame.Rect(rect)))
 
-    def sharpen(self, window, stretched, area) -> None:
-        """Draw this frame's cards again on the window, at the window's real size."""
+    def sharpen(self, window, stretched, area, dx: int = 0) -> None:
+        """Draw this frame's cards again on the window, at the window's real size.
+        dx: how far right the drawing was moved on the canvas (a centred menu)."""
         sx, sy = area.w / self.canvas_w, area.h / HEIGHT
         for item in self.drawn:
-            r = item[2] if item[0] == "card" else item[1]
+            r = (item[2] if item[0] == "card" else item[1]).move(dx, 0)
             if sx == 1 and sy == 1:
                 break  # the window shows the canvas as it is: already sharp
             left, top = area.x + round(r.x * sx), area.y + round(r.y * sy)
@@ -439,12 +488,37 @@ class Screen:
         self.images = Images()
         self.font = pygame.font.SysFont("arial", 18)
         self.small = pygame.font.SysFont("arial", 15)
+        self.objectives_font = pygame.font.SysFont("arial", 18)   # "Objectives": 20% bigger
         self.title = pygame.font.SysFont("arial", 22, bold=True)
         self.huge = pygame.font.SysFont("arial", 44, bold=True)
         self.targets: list[Target] = []
         self.copies: dict[str, int] = {}
         self.log_scroll = 0                    # moves list: how many newest ones scrolled past
         self.log_rect = pygame.Rect(0, 0, 0, 0)
+        self.objectives_scroll = 0             # Objectives: how many rows scrolled past
+        self.objectives_rect = pygame.Rect(0, 0, 0, 0)
+        self.objective_rows = 0
+        self._objective_spots: list = []       # (rect, key) of each Objective card shown
+        self._objective_pictures: dict = {}    # (key, width) -> picture (None: no file)
+        self.renaming: int | None = None       # the opponent seat whose name is being typed
+        self.rename_text = ""
+
+    def scroll_objectives(self, steps: int) -> None:
+        """The mouse wheel over the Objectives: +1 = one row further down."""
+        self.objectives_scroll = max(0, min(self.objectives_scroll + steps,
+                                            self.objective_rows - OBJ_ROWS))
+
+    def objective_picture(self, key: str, width: int):
+        """The photo of this Objective card, `width` pixels wide (None if not there)."""
+        if (key, width) not in self._objective_pictures:
+            path = OBJECTIVE_DIR / f"{key}.jpg"
+            picture = None
+            if path.exists():
+                image = pygame.image.load(str(path)).convert()
+                height = round(image.get_height() * width / image.get_width())
+                picture = pygame.transform.smoothscale(image, (width, height))
+            self._objective_pictures[(key, width)] = picture
+        return self._objective_pictures[(key, width)]
 
     def scroll_log(self, steps: int, total: int) -> None:
         """The mouse wheel over the moves list: +1 = one older move, -1 = one newer."""
@@ -531,14 +605,10 @@ class Screen:
         self.text(t("deck", n=len(s.deck)), (20, MID_Y - 24), self.small)
         self.images.blit_back(self.surface, ((20, MID_Y), BIG))
         draw = next((a for a in legal if isinstance(a, StartDraw)), None)
-        if draw is not None:     # the gold "Draw" button under the deck
-            rect = pygame.Rect(20, MID_Y + BIG[1] + 8, BIG[0], 30)
-            hovered = rect.collidepoint(hover_pos)
-            pygame.draw.rect(self.surface, (255, 228, 90) if hovered else GLOW, rect,
-                             border_radius=8)
-            label = self.font.render(t("draw_button"), True, (40, 30, 0))
-            self.surface.blit(label, label.get_rect(center=rect.center))
-            self.targets.append(Target(rect, None, draw))
+        if draw is not None:     # no Draw button: the deck itself glows and is clicked
+            deck = pygame.Rect((20, MID_Y), BIG)
+            self.images.ring(self.surface, GLOW, deck.inflate(6, 6), 4, 8)
+            self.targets.append(Target(deck, None, draw))
         self.text(t("discard_pile", n=len(s.discard)), (145, MID_Y - 24), self.small)
         # On your turn a Draw Line card can be clicked straight away: Draw, then take it
         # (not with Nobile giallo, whose Draw first asks which card to replace)
@@ -624,16 +694,18 @@ class Screen:
         table, right of your hand, with the buttons for the choices that are not cards."""
         s, me = game.state, game.state.players[YOU]
         end = 20 + max(0, len(me.hand) - 1) * step + HAND[0] + 24
-        if self.panel_x - 30 - end < 260:     # a very big hand: over the collections' right
+        above = self.panel_x - 30 - end < 260  # a very big hand (e.g. over the hand limit)
+        if above:                             # no room beside it: above it, right of the collections
             end = max(COLL_X + 400, self.panel_x - 420)
         room = self.panel_x - 30 - end
         on_table = {target.action for target in self.targets if target.action is not None}
         buttons = [a for a in legal if a not in on_table]
         if len(buttons) > 4:
             buttons = []                      # a long list stays in the side panel
-        lines = self.wrap(describe_decision(s), room, self.title)[:4]
+        lines = self.wrap(describe_decision(s) + cause_text(game), room, self.title)[:4]
         height = 30 * len(lines) + 40 * len(buttons)
-        y = min(HAND_Y + 6, HEIGHT - 12 - height)
+        # Beside the hand; or, when the hand fills the row, ending just above its cards
+        y = HAND_Y - 12 - height if above else min(HAND_Y + 6, HEIGHT - 12 - height)
         for line in lines:
             self.text(line, (end, y), self.title)
             y += 30
@@ -710,6 +782,47 @@ class Screen:
         for i, line in enumerate(lines):
             self.text(line, (box.x + 12, box.y + 32 + 19 * i), self.small)
 
+    # --- Renaming an opponent during the game: click its name, type, Enter (Esc: cancel) ---
+
+    def _renamable(self, game, seat: int, rect: pygame.Rect) -> None:
+        """This name can be clicked to rename that opponent (hover: underlined)."""
+        def start():
+            self.renaming = seat
+            self.rename_text = game.custom_names.get(seat, "")
+        self.targets.append(Target(rect.inflate(6, 4), None, None, on_click=start))
+
+    def _name_box(self, pos, width: int, font) -> None:
+        """The text box of the name being typed, with a blinking cursor."""
+        box = pygame.Rect(pos, (width, font.get_height() + 8))
+        self.images.cover(box)
+        pygame.draw.rect(self.surface, (250, 250, 245), box, border_radius=6)
+        pygame.draw.rect(self.surface, GLOW, box, width=2, border_radius=6)
+        shown = self.rename_text or t("rename_placeholder")
+        img = font.render(shown, True, (25, 25, 25) if self.rename_text else (140, 140, 140))
+        self.surface.blit(img, (box.x + 8, box.y + 4))
+        if self.rename_text and pygame.time.get_ticks() // 500 % 2 == 0:
+            cx = box.x + 9 + img.get_width()
+            pygame.draw.line(self.surface, (25, 25, 25), (cx, box.y + 5), (cx, box.bottom - 5), 2)
+
+    def rename_key(self, event):
+        """A key while renaming. Returns None (still typing), ("save", seat, name) or
+        ("cancel",). Every key is used here, so N, M, L... do not act while typing."""
+        if event.type == pygame.TEXTINPUT:
+            self.rename_text = (self.rename_text + event.text)[:20]
+            return None
+        if event.key == pygame.K_BACKSPACE:
+            self.rename_text = self.rename_text[:-1]
+        elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            return self.finish_rename()
+        elif event.key == pygame.K_ESCAPE:
+            self.renaming = None
+            return ("cancel",)
+        return None
+
+    def finish_rename(self):
+        seat, self.renaming = self.renaming, None
+        return ("save", seat, self.rename_text.strip())
+
     def _cards_icon(self, x: int, y: int, height: int) -> None:
         """A tiny symbol for "cards in hand": two card backs, one behind the other."""
         w = height * 5 // 7
@@ -723,12 +836,14 @@ class Screen:
         s = game.state
         if s.num_players == 2:
             opp = s.players[OPPONENT]
-            title = (t("opponent_title_named", name=game.custom_names[OPPONENT].upper(),
-                       score=score(opp, s), hand=len(opp.hand))
-                     if OPPONENT in game.custom_names
-                     else t("opponent_title", score=score(opp, s), hand=len(opp.hand)))
-            self.text(title, (20, 8), self.title)
-            self._cards_icon(20 + self.title.size(title)[0] + 6, 10, 22)   # "3 [cards]"
+            title = t("opponent_title_named", name=game.name(OPPONENT).upper(),
+                      score=score(opp, s), hand=len(opp.hand))
+            if self.renaming == OPPONENT:
+                self._name_box((20, 6), 320, self.title)
+            else:
+                self.text(title, (20, 8), self.title)
+                self._cards_icon(20 + self.title.size(title)[0] + 6, 10, 22)   # "3 [cards]"
+                self._renamable(game, OPPONENT, pygame.Rect(20, 6, *self.title.size(title)))
             step = min(26, 280 // max(1, len(opp.hand)))
             for i in range(len(opp.hand)):
                 self.images.blit_back(self.surface, ((20 + i * step, 44), BACK))
@@ -742,12 +857,14 @@ class Screen:
             if seat == s.current_player:  # show whose turn it is
                 pygame.draw.rect(self.surface, FELT_DARK, (x0 - 6, 2, width - 6, 272),
                                  border_radius=10)
-            label = (game.custom_names.get(seat) or game.ai_names.get(seat)
-                     or t(f"opponent_{game.kinds[seat]}"))
-            text = t("seat_title_short", n=seat, label=label, score=score(opp, s),
+            text = t("seat_title_short", label=game.name(seat), score=score(opp, s),
                      hand=len(opp.hand))
-            self.text(text, (x0, 6), self.small)
-            self._cards_icon(x0 + self.small.size(text)[0] + 4, 7, 16)
+            if self.renaming == seat:
+                self._name_box((x0, 3), min(260, width - 20), self.small)
+            else:
+                self.text(text, (x0, 6), self.small)
+                self._cards_icon(x0 + self.small.size(text)[0] + 4, 7, 16)
+                self._renamable(game, seat, pygame.Rect(x0, 4, *self.small.size(text)))
             for i, y in enumerate((28, 146)):
                 self._collection(opp.collections[i], y, legal, mine=False, which=i,
                                  x0=x0, size=MINI, overlap=18, seat=seat)
@@ -821,19 +938,29 @@ class Screen:
         # Objectives expansion: the list sits just above the log
         objectives_y = self._objectives(game, x, log_y)
 
-        # The big preview of the hovered card, as big as the free space allows
+        # The big preview of the hovered card (or Objective), as big as the free space
+        # allows: the show area, between the choices above and the Objectives below
         hovered_card = next((t.card for t in reversed(self.targets)
                              if t.card is not None and t.rect.collidepoint(hover_pos)), None)
-        preview_y = max(y + 10, 330)
-        height = min(300, objectives_y - preview_y - 30)
-        if hovered_card is not None and height >= 90:
-            size = (height * 2 // 3, height)
-            self.images.blit_card(self.surface, hovered_card,
-                                  ((x + (self.width - x - size[0]) // 2 - 10, preview_y), size),
-                                  self.copies.get(hovered_card.name))
-            info = t("card_info", name=hovered_card.name, cost=hovered_card.cost,
-                     folds=hovered_card.folds, points=hovered_card.points)
-            self.text(info, (x, preview_y + height + 5), self.small)
+        hovered_objective = next((key for rect, key in self._objective_spots
+                                  if rect.collidepoint(hover_pos)), None)
+        show_top, show_bottom = y + 10, objectives_y - 10
+        if hovered_objective is not None:   # an Objective card (landscape)
+            width = min(self.width - x - 20, int((show_bottom - show_top) * 1.62))
+            picture = self.objective_picture(hovered_objective, width) if width > 60 else None
+            if picture is not None:
+                self.surface.blit(picture, (x, show_bottom - picture.get_height()))
+        elif hovered_card is not None:      # a card (portrait), its numbers under it
+            height = min(300, show_bottom - show_top - 24)
+            if height >= 90:
+                size = (height * 2 // 3, height)
+                top = show_bottom - 24 - height
+                self.images.blit_card(self.surface, hovered_card,
+                                      ((x + (self.width - x - size[0]) // 2 - 10, top), size),
+                                      self.copies.get(hovered_card.name))
+                info = t("card_info", name=hovered_card.name, cost=hovered_card.cost,
+                         folds=hovered_card.folds, points=hovered_card.points)
+                self.text(info, (x, top + height + 4), self.small)
 
         # The last moves, the newest at the top (as on the web): the last LOG_KEEP, of
         # which LOG_SHOWN are in sight; the mouse wheel over them shows the older ones
@@ -854,13 +981,20 @@ class Screen:
                              (bar.x, top, bar.w, max(8, bar.h * part)), border_radius=2)
 
     def _objectives(self, game: Controller, x: int, bottom: int) -> int:
-        """Objectives expansion: the ones still on the table (points + what to do; yellow
-        if you meet it now) and the ones taken (by whom). Returns where the list starts."""
+        """Objectives expansion: the cards still on the table (gold edge if you meet one
+        now) and the ones taken (dimmed, with who took it), 2 per row, OBJ_ROWS rows in
+        sight; the mouse wheel shows the others. Returns where the section starts."""
+        self._objective_spots = []
         s = game.state
         taken = [(i, p.objective) for i, p in enumerate(s.players) if p.objective is not None]
         if not s.objectives and not taken:
+            self.objectives_rect = pygame.Rect(0, 0, 0, 0)
             return bottom
         rows = [(o, None) for o in s.objectives] + [(o, who) for who, o in taken]
+        gap = 8
+        width = (self.width - x - 20 - gap) // 2           # 2 cards side by side
+        if self.objective_picture(OBJECTIVES[rows[0][0]].key, width) is not None:
+            return self._objective_cards(game, rows, x, bottom, width, gap)
         top = bottom - 12 - 20 * (len(rows) + 1)
         self.text(t("objectives_title"), (x, top), self.small, GLOW)
         meeting = set(objectives_met(s, YOU))
@@ -874,6 +1008,46 @@ class Screen:
             self.text(self.fit_text(text, self.width - x - 10), (x, top + 20 * (n + 1)),
                       self.small, color)
         return top
+
+    def _objective_cards(self, game: Controller, rows, x, bottom, width, gap) -> int:
+        """The Objectives as pictures of their cards (see _objectives)."""
+        s = game.state
+        height = self.objective_picture(OBJECTIVES[rows[0][0]].key, width).get_height()
+        step = height + 10                                   # a card + a small gap
+        self.objective_rows = (len(rows) + 1) // 2
+        self.objectives_scroll = max(0, min(self.objectives_scroll,
+                                            self.objective_rows - OBJ_ROWS))
+        shown_rows = min(OBJ_ROWS, self.objective_rows)
+        top = bottom - 16 - shown_rows * step
+        self.text(t("objectives_title"), (x, top - 28), self.objectives_font, GLOW)
+        self.objectives_rect = pygame.Rect(x, top - 28, self.width - x, shown_rows * step + 28)
+        meeting = set(objectives_met(s, YOU))
+        first = self.objectives_scroll * 2
+        for n, (o, who) in enumerate(rows[first:first + 2 * shown_rows]):
+            objective = OBJECTIVES[o]
+            pos = (x + (n % 2) * (width + gap), top + (n // 2) * step)
+            picture = self.objective_picture(objective.key, width)
+            rect = pygame.Rect(pos, picture.get_size())
+            self.surface.blit(picture, rect)
+            if who is not None:                              # taken: dimmed, and by whom
+                veil = pygame.Surface(rect.size, pygame.SRCALPHA)
+                veil.fill((0, 0, 0, 150))
+                self.surface.blit(veil, rect)
+                label = self.small.render(self.fit_text(t("objective_taken",
+                                          name=game.name(who)), width - 8), True, WHITE)
+                self.surface.blit(label, label.get_rect(center=rect.center))
+            elif o in meeting and s.players[YOU].objective is None:   # you can take it
+                pygame.draw.rect(self.surface, GLOW, rect.inflate(6, 6), width=3,
+                                 border_radius=6)
+            self._objective_spots.append((rect, objective.key))
+        if self.objective_rows > OBJ_ROWS:   # a thin scroll bar: where in the list we are
+            bar = pygame.Rect(self.width - 10, top, 4, shown_rows * step - 10)
+            pygame.draw.rect(self.surface, (40, 70, 55), bar, border_radius=2)
+            part = OBJ_ROWS / self.objective_rows
+            pygame.draw.rect(self.surface, (150, 190, 160),
+                             (bar.x, bar.y + bar.h * self.objectives_scroll / self.objective_rows,
+                              bar.w, max(8, bar.h * part)), border_radius=2)
+        return top - 28
 
     def language_button(self, hover_pos):
         """A small 'EN | IT' button in the top-right corner: click it to switch language."""
@@ -906,6 +1080,29 @@ class Screen:
                 if target.action is not None:
                     return target.action
         return None
+
+
+def cause_text(game: Controller) -> str:
+    """" (because of Mario's Zebra)": which card, and whose, the question comes from."""
+    cause = game.state.cause
+    # (the hand limit and the Objectives come at the end of a turn, not from a card)
+    if cause is None or game.state.pending[-1].kind in ("hand_limit", "objective"):
+        return ""
+    seat, card = cause
+    if seat == YOU:
+        return " " + t("cause_yours", card=card)
+    return " " + t("cause_other", card=card, name=game.name(seat))
+
+
+def tutorial_zones(screen: Screen) -> dict:
+    """The parts of the table the tutorial's lessons point at (this window's layout)."""
+    return {
+        "hand": pygame.Rect(12, HAND_Y - 8, screen.panel_x - 36, HAND[1] + 16),
+        "line": pygame.Rect(264, MID_Y - 8, 4 * 114 + 30, BIG[1] + 16),
+        "deck": pygame.Rect(12, MID_Y - 8, BIG[0] + 16, BIG[1] + 54),
+        "collections": pygame.Rect(COLL_X - 10, MY_ROWS[0] - 8, screen.panel_x - COLL_X - 30,
+                                   MY_ROWS[1] + SMALL[1] - MY_ROWS[0] + 16),
+    }
 
 
 def end_message(game: Controller) -> str:
@@ -987,12 +1184,46 @@ def apply_restored(state: dict, settings: Settings, lab: LabScreen) -> None:
     lab.enter()  # the Lab's conditions: the start screen's, or its own if it had changed them
     if "lab_conditions" in state:
         apply_settings(lab.game_settings, state["lab_conditions"])
-    lab_settings = dict(state["lab"])
+    apply_train(lab, state["lab"])
+
+
+def apply_train(lab: LabScreen, saved: dict) -> None:
+    """The Lab's training settings, from a dict written by asdict(lab.train)."""
+    lab_settings = dict(saved)
     lab_settings["tests"] = tuple(lab_settings.get("tests", ()))
     if "network" in lab_settings:  # JSON has lists, the settings use tuples
         lab_settings["network"] = tuple(lab_settings["network"])
     known = set(vars(lab.train))
     lab.train = type(lab.train)(**{k: v for k, v in lab_settings.items() if k in known})
+
+
+# The Lab's last training settings, kept from one time the game is opened to the next
+LAB_SETTINGS_FILE = PROJECT / ".lab_settings.json"
+
+
+def save_lab_settings(lab: LabScreen) -> None:
+    try:
+        LAB_SETTINGS_FILE.write_text(json.dumps(asdict(lab.train)))
+    except OSError:
+        pass  # not being able to remember them must not stop the game from closing
+
+
+def load_lab_settings(lab: LabScreen) -> None:
+    """The training settings saved when the game was last closed (if any). Opponents that
+    are saved AIs deleted since then are left out."""
+    from origami_rl.training.lab import find_model
+    try:
+        saved = json.loads(LAB_SETTINGS_FILE.read_text())
+    except (OSError, ValueError):
+        return
+    exists = lambda kind: not kind.startswith("ai:") or find_model(kind[3:]) is not None
+    saved["tests"] = [k for k in saved.get("tests", ()) if exists(k)]
+    if not exists(saved.get("practice", "random")):
+        saved.pop("practice")
+    try:
+        apply_train(lab, saved)
+    except (TypeError, ValueError):
+        pass  # an old or damaged file: keep the defaults
 
 
 def start_new_copy() -> None:
@@ -1074,6 +1305,8 @@ def main() -> None:
     # The window is always in one of three modes: the start screen, the Lab, or a game.
     mode = "setup"
     game = None
+    tutorial = None         # the interactive tutorial, while one is being played
+    deal = None             # the opening deal shown face up (gui_deal.py), until Play
     next_auto_move = 0
     was_your_turn = False   # to play a "ding" when your turn starts
     end_sound_played = False
@@ -1083,7 +1316,8 @@ def main() -> None:
             sounds.action(action, by_opponent=who != YOU)
 
     def start_game():
-        nonlocal game, mode, end_sound_played  # "nonlocal": change main()'s variables
+        nonlocal game, mode, end_sound_played, tutorial, deal  # "nonlocal": main()'s variables
+        tutorial = None
         seed = args.seed if args.seed is not None else random.randrange(1_000_000)
         try:
             game = Controller(settings.deck(), seed, settings.seat_opponents(), on_action,
@@ -1091,11 +1325,40 @@ def main() -> None:
         except (ValueError, SystemExit) as problem:  # e.g. deck too small, no trained file
             setup.error = str(problem)
             return
+        deal = gui_deal.Deal(game, pygame.time.get_ticks(), sounds)   # first: the deal, face up
         mode = "game"
         end_sound_played = False
 
     setup = SetupScreen(canvas, settings, start_game, screen.images)
     setup.sounds = sounds
+
+    def start_tutorial():
+        """The Tutorial button: a fixed, explained game (gui_tutorial.py)."""
+        nonlocal game, mode, end_sound_played, tutorial, deal
+        deal = None
+        game = Controller(gui_tutorial.DECK, gui_tutorial.SEED, gui_tutorial.OPPONENT,
+                          on_action)
+        tutorial = gui_tutorial.Tutorial()
+        screen.log_scroll = 0
+        mode = "game"
+        end_sound_played = False
+
+    setup.start_tutorial = start_tutorial
+
+    def save_name(result):
+        """An opponent renamed during the game (empty: back to the usual name). Kept
+        for the next games too, as if typed on the start screen (not in the tutorial)."""
+        if not result or result[0] != "save":
+            return
+        _, seat, name = result
+        if name:
+            game.custom_names[seat] = name
+        else:
+            game.custom_names.pop(seat, None)
+        if tutorial is None:
+            names = settings.seat_names()
+            names[seat - 1] = name
+            settings.names = names
 
     def set_mode(new_mode):
         nonlocal mode
@@ -1111,6 +1374,8 @@ def main() -> None:
     if restored:
         apply_restored(restored, settings, lab)
         mode = restored["mode"]
+    else:
+        load_lab_settings(lab)
 
     refresh_now = False
 
@@ -1140,27 +1405,50 @@ def main() -> None:
 
     setup.window_switch = lab.window_switch = (switch_window, lambda: fullscreen)
 
+    menu_x = 0   # where the menus' 1440-wide layout starts inside a wider canvas
+
+    def place_screens(canvas_w):
+        """(Lab main page?, menu_x) for the page shown now; the Lab draws on the wide
+        canvas (its own layout widens), its sub-pages and the menus on the 1440 one."""
+        lab_page = mode == "lab" and not lab.editing_conditions and not lab.builder.active
+        set_lab_width(canvas_w)
+        lab.surface = wide if lab_page else canvas
+        return lab_page, 0 if mode == "game" or lab_page else (canvas_w - WIDTH) // 2
+
+    def in_menu(pos):
+        """A point on the canvas -> the same point in a menu's own 1440-wide layout."""
+        return (pos[0] - menu_x, pos[1])
+
     while True:
         now = pygame.time.get_ticks()
         window = pygame.display.get_surface()  # it changes when you resize the window
-        # A game fills the window's width; the menus keep their 1440 x 900 shape.
-        canvas_w = game_width(window.get_size()) if mode == "game" else WIDTH
-        if mode == "game" and wide.get_width() != canvas_w:
+        # Every screen fills the window's width: the game and the Lab use the extra room
+        # (the Lab: a wider chart); the menus keep their 1440 x 900 layout, centred, with
+        # their background on both sides (menu_x: where that layout starts).
+        canvas_w = game_width(window.get_size())
+        if wide.get_width() != canvas_w:
             wide = pygame.Surface((canvas_w, HEIGHT))
+        lab_page, menu_x = place_screens(canvas_w)
         screen.surface = wide if mode == "game" else canvas
         screen.images.canvas_w = canvas_w
         area = fit(window.get_size(), canvas_w)
         if refresh_now:
+            save_lab_settings(lab)
             pygame.quit()
             return
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
+                save_lab_settings(lab)
                 pygame.quit()
                 return
             if mode == "lab" and lab.key(event):
                 continue  # the key was typed into an AI's name
             if mode == "setup" and setup.key(event):
                 continue  # arrows, R or Esc on the "Show cards" page
+            if (mode == "game" and screen.renaming is not None
+                    and event.type in (pygame.KEYDOWN, pygame.TEXTINPUT)):
+                save_name(screen.rename_key(event))   # typing an opponent's new name
+                continue
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     if mode in ("game", "lab"):  # Esc in a game or the Lab: start screen
@@ -1168,6 +1456,7 @@ def main() -> None:
                     elif setup.picking_ai or setup.editing is not None:
                         setup.picking_ai, setup.editing = False, None  # a page back
                     else:                   # Esc on the start screen: quit
+                        save_lab_settings(lab)
                         pygame.quit()
                         return
                 if event.key == pygame.K_n and mode == "game" and game.over:
@@ -1184,13 +1473,25 @@ def main() -> None:
                 if screen.log_rect.collidepoint(to_canvas(pygame.mouse.get_pos(), area,
                                                           canvas_w)):
                     screen.scroll_log(-event.y, len(game.log))
+                elif screen.objectives_rect.collidepoint(to_canvas(pygame.mouse.get_pos(), area,
+                                                                   canvas_w)):
+                    screen.scroll_objectives(-event.y)
+            if event.type == pygame.MOUSEWHEEL and mode == "lab":    # the saved AIs list
+                lab.wheel(in_menu(to_canvas(pygame.mouse.get_pos(), area, canvas_w)), -event.y)
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                pos = to_canvas(event.pos, area, canvas_w)
+                pos = in_menu(to_canvas(event.pos, area, canvas_w))
                 if mode == "setup":
                     setup.click(pos)
                     continue
                 if mode == "lab":
                     lab.click(pos)
+                    continue
+                if screen.renaming is not None:   # a click anywhere ends the renaming (saved)
+                    save_name(screen.finish_rename())
+                if deal is not None:        # the opening deal: skip it, or Play
+                    if deal.click(pos, now):
+                        deal = None
+                        next_auto_move = now + 300
                     continue
                 action = screen.clicked(pos)
                 if action == UNDO:
@@ -1208,15 +1509,19 @@ def main() -> None:
                     game.choose(action)
                     next_auto_move = now + 250
 
-        mouse = to_canvas(pygame.mouse.get_pos(), area, canvas_w)
+        lab_page, menu_x = place_screens(canvas_w)   # (a click may have changed the page)
+        mouse = in_menu(to_canvas(pygame.mouse.get_pos(), area, canvas_w))
         if mode == "setup":
             setup.draw(mouse)
         elif mode == "lab":
             lab.draw(mouse)
         else:
+            if tutorial is not None:   # a new situation to explain? (the game then waits)
+                tutorial.update(game)
+            paused = (tutorial is not None and tutorial.blocking()) or deal is not None
             # Forced moves and the opponents' moves happen by themselves, one at a time.
             if (not game.over and not game.waiting_for_you() and game.peek is None
-                    and now >= next_auto_move):
+                    and now >= next_auto_move and not paused):
                 mover = game.state.decider
                 game.legal_before = game.legal()
                 game.advance_one()
@@ -1232,11 +1537,19 @@ def main() -> None:
                 sounds.play("win" if YOU in winners(game.state) else "lose")
                 end_sound_played = True
             screen.draw(game, mouse, end_message(game) if game.over else None)
+            if deal is not None:
+                deal.draw(screen, game, mouse, now)
+            if tutorial is not None:
+                tutorial.draw(screen, mouse, Target, tutorial_zones(screen))
 
+        if menu_x:   # a menu: its 1440 layout in the middle, its background on both sides
+            wide.fill(canvas.get_at((1, HEIGHT - 2)))
+            wide.blit(canvas, (menu_x, 0))
+        shown = wide if mode == "game" or lab_page or menu_x else canvas
         window.fill((0, 0, 0))
-        stretched = pygame.transform.smoothscale(screen.surface, area.size)
+        stretched = pygame.transform.smoothscale(shown, area.size)
         window.blit(stretched, area)
-        screen.images.sharpen(window, stretched, area)  # cards: resized once, sharp
+        screen.images.sharpen(window, stretched, area, menu_x)  # cards: resized once, sharp
         pygame.display.flip()
         clock.tick(60)
 

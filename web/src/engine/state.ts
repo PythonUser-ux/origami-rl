@@ -1,6 +1,6 @@
 // The game state and the set-up: a copy of origami_rl/engine/state.py.
 
-import { buildDeck, Card, chosenObjectives, hasObjectives, POLAR, RICE_DECK_SIZE, RICE_PAPER } from "./cards.ts";
+import { buildDeck, Card, chosenObjectives, hasObjectives, objectivesCount, POLAR, RICE_DECK_SIZE, RICE_PAPER } from "./cards.ts";
 import { NUM_OBJECTIVES } from "./objectives.ts";
 import { PyRandom } from "./random.ts";
 
@@ -80,6 +80,9 @@ export interface GameState {
   pool: Card[];
   gives: [number, number, Card][];
   picked: [number, number, number] | null;
+  // [seat, card name] whose effect the questions now come from (only for the screens:
+  // "because of X's Zebra"); null while nothing is being resolved. No effect on play.
+  cause: [number, string] | null;
   placedThisTurn: Set<string>;  // "player,collection"
   specialsUsed: Set<string>;
   characters: Card[];
@@ -127,14 +130,14 @@ export function newGame(seed: number, variant: string, numPlayers = 2): GameStat
   if (hasObjectives(variant)) {
     objectives = chosenObjectives(variant) ?? Array.from({ length: NUM_OBJECTIVES }, (_, i) => i);
     rng.shuffle(objectives);
-    objectives = objectives.slice(0, numPlayers + 1).sort((a, b) => a - b);
+    objectives = objectives.slice(0, objectivesCount(variant) ?? numPlayers + 1).sort((a, b) => a - b);
   }
   return {
     rng, deck, drawLine, discard: [], players, startingPlayer, currentPlayer: startingPlayer,
     deckRunouts: 0, turnsLeft: null, endTriggeredThisTurn: false, pending: [decision(MAIN)],
     inPlay: null, inPlayPaid: [], variant,
     rice: buildDeck(variant).some((c) => c.family === POLAR) ? RICE_DECK_SIZE : 0,
-    pool: [], gives: [], picked: null, placedThisTurn: new Set(), specialsUsed: new Set(),
+    pool: [], gives: [], picked: null, cause: null, placedThisTurn: new Set(), specialsUsed: new Set(),
     characters: [], monkUsed: false, lookRequest: null, known: null, objectives,
   };
 }

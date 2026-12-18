@@ -106,6 +106,8 @@ class Settings:
     objectives: bool = False   # the Objectives expansion (the deck name ends in "+obj")
     # ...and which of the 10 may come out (all = "+obj", some = "+obj:0,3,7")
     objective_pool: set = field(default_factory=lambda: set(range(10)))
+    # ...and how many a game deals: None = players + 1 (the rules), else that many ("+obj2")
+    objective_count: int | None = None
 
     def set_family_copies(self, family: str, n: int) -> None:
         """Copies of a whole family: every card of it gets (printed copies x n)."""
@@ -127,7 +129,19 @@ class Settings:
         name = self._family_deck()
         if self.characters:
             name += "+chars:" + ",".join(n for n in CHARACTERS if n in self.characters)
-        return name + (objectives_suffix(self.objective_pool) if self.objectives else "")
+        if not self.objectives:
+            return name
+        count = self.objective_count and min(self.objective_count, len(self.objective_pool))
+        return name + objectives_suffix(self.objective_pool, count=count)
+
+    def objectives_dealt(self) -> int:
+        """How many Objectives a game deals (never more than may come out)."""
+        return min(self.objective_count or self.players + 1, len(self.objective_pool))
+
+    def change_objective_count(self, step: int) -> None:
+        """< and >: one fewer or one more, between 1 and how many may come out."""
+        n = max(1, min(len(self.objective_pool), self.objectives_dealt() + step))
+        self.objective_count = None if n == self.players + 1 else n
 
     def toggle_character(self, name: str) -> None:
         self.characters ^= {name}  # add it if missing, remove it if there
@@ -164,7 +178,7 @@ class Settings:
         """Set the deck, players and Characters to those of a saved AI. False (and
         nothing changed) if that deck cannot be made on this screen (old test decks)."""
         from origami_rl.engine.cards import (
-            chosen_objectives, deck_contents, has_objectives, without_objectives,
+            chosen_objectives, deck_contents, has_objectives, objectives_count, without_objectives,
         )
         objectives = has_objectives(variant)
         pool = set(chosen_objectives(variant) or range(10))
@@ -193,6 +207,7 @@ class Settings:
         self.objectives = objectives
         if objectives:
             self.objective_pool = pool
+            self.objective_count = objectives_count(variant)
         return True
 
     def copy(self) -> "Settings":
@@ -249,6 +264,19 @@ class Button:
     on_click: object  # a function with no arguments
 
 
+
+def draw_potion_icon(surface, center) -> None:
+    """A chemistry flask with green potion in it (the Lab button)."""
+    cx, cy = center
+    liquid = [(cx - 12, cy + 13), (cx + 12, cy + 13), (cx + 4, cy + 1), (cx - 4, cy + 1)]
+    pygame.draw.polygon(surface, (110, 220, 120), liquid)
+    pygame.draw.circle(surface, (200, 255, 200), (cx - 3, cy + 7), 2)   # bubbles
+    pygame.draw.circle(surface, (200, 255, 200), (cx + 4, cy + 4), 1)
+    outline = [(cx - 4, cy - 12), (cx - 4, cy - 3), (cx - 13, cy + 14), (cx + 13, cy + 14),
+               (cx + 4, cy - 3), (cx + 4, cy - 12)]
+    pygame.draw.lines(surface, WHITE, False, outline, 2)
+    pygame.draw.line(surface, WHITE, (cx - 7, cy - 13), (cx + 7, cy - 13), 3)   # the rim
+
 class SetupScreen:
     """Draws the start screen and reacts to clicks. start() is called by Start."""
 
@@ -265,6 +293,7 @@ class SetupScreen:
         self.heading = pygame.font.SysFont("arial", 24, bold=True)
         self.huge = pygame.font.SysFont("arial", 56, bold=True)
         self.open_lab = None        # function: called by the Lab button (set by the window)
+        self.start_tutorial = None  # function: the Tutorial button (set by the window)
         self.refresh = None         # function: called by the Refresh button (set by the window)
         self.window_switch = None   # (function, is_fullscreen function): the window button
         # The Lab uses this screen too, for ITS conditions: then only the deck, the players
@@ -279,6 +308,8 @@ class SetupScreen:
         self.new_name = ""
         self.sounds = None          # set by gui.main: the game's sounds, for the "Sounds" page
         self._models = (None, 0.0, [])  # cache: (conditions, when read, matching AIs)
+        self.objectives_menu = False    # the "which Objectives" drop-down is open
+        self.objectives_menu_rect = pygame.Rect(0, 0, 0, 0)
 
     # --- small drawing helpers -----------------------------------------------------------
 
@@ -301,13 +332,25 @@ class SetupScreen:
         if enabled:
             self.buttons.append(Button(rect, on_click))
 
-    def counter(self, value, pos, on_minus, on_plus, hover_pos, enabled=True):
-        """[-] value [+]"""
+    def counter(self, value, pos, on_minus, on_plus, hover_pos, enabled=True, low=0,
+                high=None, prefix=""):
+        """[-] value [+]; a button is grayed when it cannot go further (value at low/high).
+        prefix: written before the number ("x 3": copies of a family)."""
         x, y = pos
-        self.button("-", (x, y, 36, 32), on_minus, hover_pos, enabled=enabled)
-        img = self.font.render(str(value), True, WHITE if enabled else GREY)
+        self.button("-", (x, y, 36, 32), on_minus, hover_pos, enabled=enabled and value > low)
+        img = self.font.render(prefix + str(value), True, WHITE if enabled else GREY)
         self.surface.blit(img, img.get_rect(center=(x + 62, y + 16)))
-        self.button("+", (x + 88, y, 36, 32), on_plus, hover_pos, enabled=enabled)
+        self.button("+", (x + 88, y, 36, 32), on_plus, hover_pos,
+                    enabled=enabled and (high is None or value < high))
+
+    def card_button(self, rect, on_click, hover_pos, selected=False):
+        """A button with a little card drawn on it (no text): the family's single cards."""
+        self.button("", rect, on_click, hover_pos, selected=selected)
+        card = pygame.Rect(0, 0, 14, 20)
+        card.center = pygame.Rect(rect).center
+        pygame.draw.rect(self.surface, WHITE, card, width=2, border_radius=3)
+        for dy in (6, 10, 14):
+            pygame.draw.line(self.surface, WHITE, (card.x + 4, card.y + dy), (card.right - 5, card.y + dy))
 
     # --- changing the settings -----------------------------------------------------------
 
@@ -341,7 +384,59 @@ class SetupScreen:
 
     def _toggle_objectives(self):
         self.settings.objectives = not self.settings.objectives
+        if self.settings.objectives:   # all may come out; players + 1 of them dealt
+            self.settings.objective_pool = set(range(10))
+            self.settings.objective_count = None
+        self.objectives_menu = False
         self.error = ""
+
+    def _toggle_objective_menu(self):
+        self.objectives_menu = not self.objectives_menu
+
+    def _objectives_row(self, x: int, y: int, hover_pos) -> None:
+        """How many Objectives (< n >) and which may come out (a drop-down list of checks)."""
+        s = self.settings
+        self.text(t("setup_objectives_count"), (x, y + 5), self.font)
+        lx = x + self.font.size(t("setup_objectives_count"))[0] + 12
+        self.button("<", (lx, y, 34, 32), lambda: s.change_objective_count(-1), hover_pos)
+        img = self.font.render(str(s.objectives_dealt()), True, WHITE)
+        self.surface.blit(img, img.get_rect(center=(lx + 34 + 22, y + 16)))
+        self.button(">", (lx + 78, y, 34, 32), lambda: s.change_objective_count(+1), hover_pos)
+        label = t("setup_objectives_which", n=len(s.objective_pool), total=10)
+        self.objectives_menu_rect = pygame.Rect(x + 250, y, 260, 32)
+        box = self.objectives_menu_rect
+        self.button(label, box, self._toggle_objective_menu, hover_pos, selected=self.objectives_menu)
+        # the arrow, drawn (the font has no ▾): down when closed, up when open
+        cx, cy, d = box.right - 15, box.centery, -1 if self.objectives_menu else 1
+        pygame.draw.polygon(self.surface, WHITE, [(cx - 6, cy - 3 * d), (cx + 6, cy - 3 * d), (cx, cy + 4 * d)])
+
+    def _draw_objectives_menu(self, hover_pos) -> None:
+        """The open drop-down: one row per Objective with a check, drawn over everything.
+        Its clicks come first; a click anywhere else closes it."""
+        from origami_rl.engine.objectives import OBJECTIVES
+        s, top = self.settings, self.objectives_menu_rect
+        rows = []
+        panel = pygame.Rect(top.x, top.bottom + 4, 330, len(OBJECTIVES) * 32 + 8)
+        if panel.bottom > self.surface.get_height() - 10:   # no room below: open upwards
+            panel.bottom = top.y - 4
+        pygame.draw.rect(self.surface, (24, 34, 50), panel, border_radius=8)
+        pygame.draw.rect(self.surface, GLOW, panel, width=1, border_radius=8)
+        for i, objective in enumerate(OBJECTIVES):
+            row = pygame.Rect(panel.x + 4, panel.y + 4 + i * 32, panel.width - 8, 30)
+            if row.collidepoint(hover_pos):
+                pygame.draw.rect(self.surface, BUTTON_HOVER, row, border_radius=6)
+            on = i in s.objective_pool
+            check = pygame.Rect(row.x + 6, row.y + 5, 20, 20)
+            pygame.draw.rect(self.surface, BUTTON_ON if on else BUTTON_OFF, check, border_radius=4)
+            if on:
+                pygame.draw.lines(self.surface, WHITE, False, [(check.x + 4, check.y + 10),
+                                  (check.x + 8, check.y + 15), (check.x + 16, check.y + 5)], 3)
+            label = f"+{objective.points}  " + t(f"objective_short_{objective.key}")
+            self.text(label, (row.x + 36, row.y + 5), self.small)
+            rows.append(Button(row, lambda i=i: s.objective_pool.symmetric_difference_update({i})))
+        rows.append(Button(panel, lambda: None))   # the panel's edges: nothing
+        rows.append(Button(self.surface.get_rect(), self._toggle_objective_menu))
+        self.buttons[:0] = rows
 
     def _edit(self, family):
         self.editing = family
@@ -414,7 +509,7 @@ class SetupScreen:
 
         self.text(t("setup_players"), (x, 170), self.heading)
         self.counter(s.players, (x + 250, 166), lambda: self._players(-1), lambda: self._players(1),
-                     hover_pos)
+                     hover_pos, low=MIN_PLAYERS, high=MAX_PLAYERS)
 
         self.text(t("setup_families"), (x, 240), self.heading)
         self.text(t("setup_families_hint"), (x, 272), self.small, GREY)
@@ -424,13 +519,12 @@ class SetupScreen:
                       WHITE if playable else GREY)
             self.counter(s.copies.get(family, 0), (x + 250, y),
                          lambda f=family: self._copies(f, -1), lambda f=family: self._copies(f, 1),
-                         hover_pos, enabled=playable)
+                         hover_pos, enabled=playable, prefix="x ")
             if not playable:
                 self.text(t("setup_not_yet"), (x + 390, y + 6), self.small, GREY)
             else:
-                label = t("setup_single_cards") + (" *" if s.customised(family) else "")
-                self.button(label, (x + 390, y, 100, 32), lambda f=family: self._edit(f),
-                            hover_pos, selected=s.customised(family))
+                self.card_button((x + 390, y, 44, 32), lambda f=family: self._edit(f),
+                                 hover_pos, selected=s.customised(family))
 
         # Right column: Characters (two columns of names), then one opponent per seat
         x = 820
@@ -461,9 +555,9 @@ class SetupScreen:
                               [(box.x + 7, oy + 14), (box.x + 12, oy + 20), (box.x + 21, oy + 8)], 3)
         self.text(t("setup_objectives"), (box.x + 36, oy + 3), self.font)
         self.buttons.append(Button(box, self._toggle_objectives))
-        if s.objectives:   # which ones may come out: one chip each (+points, short name)
-            last = self._objective_chips(s.objective_pool, x + 20, oy + 34, x + 530, hover_pos)
-            extra = max(0, last + 30 + 16 - 434)   # the Opponents go under the last row
+        if s.objectives:   # how many, and which may come out (a drop-down list)
+            self._objectives_row(x + 20, oy + 34, hover_pos)
+            extra = max(0, oy + 34 + 32 + 16 - 434)   # the Opponents go under it
         else:
             self.text(t("setup_objectives_hint"), (x + 20, oy + 32), self.small, GREY)
             extra = 0
@@ -473,10 +567,11 @@ class SetupScreen:
             img = self.font.render(summary, True, WHITE)
             self.surface.blit(img, img.get_rect(center=(720, 760)))
             self.button(t("lab_done"), (620, 790, 200, 50), self.conditions_only, hover_pos)
+            if s.objectives and self.objectives_menu:
+                self._draw_objectives_menu(hover_pos)
             return
         top = 434 + extra   # (lower when the Objectives' chips take some room)
         self.text(t("setup_opponents"), (x, top), self.heading)
-        self.text(t("setup_names_hint"), (x + 190, top + 12), self.small, GREY)
         labels = dict(self.opponent_options())
         kinds = s.seat_opponents()
         for seat, kind in enumerate(kinds):
@@ -497,7 +592,10 @@ class SetupScreen:
         self.surface.blit(img, img.get_rect(center=(720, 760)))
         self.button(t("setup_start"), (620, 790, 200, 50), self._press_start, hover_pos)
         if self.open_lab is not None:
-            self.button(t("setup_lab"), (860, 790, 200, 50), self.open_lab, hover_pos)
+            self.button("", (860, 790, 60, 50), self.open_lab, hover_pos)   # the Lab: a potion
+            draw_potion_icon(self.surface, (890, 815))
+        if self.start_tutorial is not None:
+            self.button(t("setup_tutorial"), (1100, 790, 200, 50), self.start_tutorial, hover_pos)
         if self.images is not None:
             self.button(t("setup_show_cards"), (380, 790, 200, 50), self.open_cards, hover_pos)
         self.button(t("setup_sounds"), (140, 790, 200, 50), self.open_sounds, hover_pos)
@@ -521,6 +619,8 @@ class SetupScreen:
         if self.error:
             img = self.font.render(self.error, True, (255, 120, 110))
             self.surface.blit(img, img.get_rect(center=(720, 866)))
+        if s.objectives and self.objectives_menu:   # last: over everything else
+            self._draw_objectives_menu(hover_pos)
 
     # --- "Play against any saved AI": its conditions become the game's -------------------
 
@@ -686,8 +786,15 @@ class SetupScreen:
         for i, meta in enumerate(shown):
             y = 204 + i * 62
             row = pygame.Rect(90, y, 1260, 56)
-            pygame.draw.rect(self.surface, BUTTON if row.collidepoint(hover_pos) else
-                             (24, 70, 50), row, border_radius=8)
+            # The whole row is the "play against it" button (when this AI can be played)
+            playable = bool(playable_ids.get(meta["id"]))
+            hovered = playable and row.collidepoint(hover_pos)
+            pygame.draw.rect(self.surface, BUTTON_HOVER if hovered else BUTTON if playable
+                             else (24, 70, 50), row, border_radius=8)
+            if hovered:
+                pygame.draw.rect(self.surface, GLOW, row, width=2, border_radius=8)
+            if playable:
+                self.buttons.append(Button(row, lambda m=meta: self._play_against(m)))
             name = meta["name"] + ("   " + t("setup_pick_current")
                                    if current.matches(meta) else "")
             self.text(name, (row.x + 16, y + 5), self.font)
@@ -711,13 +818,10 @@ class SetupScreen:
             if best:
                 result = self.small.render(results_text(best, meta.get("best_margins")), True,
                                            WHITE)
-                self.surface.blit(result, result.get_rect(topright=(row.right - 230, y + 8)))
-            if playable_ids.get(meta["id"]):
-                self.button(t("setup_pick_play"), (row.right - 210, y + 10, 196, 36),
-                            lambda m=meta: self._play_against(m), hover_pos)
-            else:
-                self.text(t("setup_pick_unavailable"), (row.right - 210, y + 18), self.small,
-                          GREY)
+                self.surface.blit(result, result.get_rect(topright=(row.right - 20, y + 8)))
+            if not playable:   # under the results, at the right end of the row
+                note = self.small.render(t("setup_pick_unavailable"), True, GREY)
+                self.surface.blit(note, note.get_rect(topright=(row.right - 20, y + 31)))
         if pages > 1:  # more than one page: < page n of N >
             self.button("<", (560, 772, 50, 40),
                         lambda: setattr(self, "pick_page", max(0, self.pick_page - 1)),
@@ -790,7 +894,10 @@ class SetupScreen:
             pygame.draw.rect(self.surface, (255, 214, 0), rect, width=2, border_radius=6)
             shown, color = self.new_name + "|", WHITE
         else:
-            shown, color = name or t("seat_n", n=seat + 1), WHITE if name else GREY
+            # no name typed: the AI's own name, in gray (the game uses it)
+            kind = self.settings.seat_opponents()[seat]
+            shown = name or dict(self.opponent_options()).get(kind, t("seat_n", n=seat + 1))
+            color = WHITE if name else GREY
         img = self.font.render(shown, True, color)
         while img.get_width() > rect.width - 12 and len(shown) > 2:
             shown = shown[:-2] + "…"

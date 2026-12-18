@@ -12,6 +12,7 @@ import { play, playMove, soundOn, toggleSound } from "./sounds.ts";
 import { plan, fly, fresh } from "./animate.ts";
 import { chosenObjectives, deckContents, hasObjectives, objectivesSuffix, withoutObjectives } from "../engine/cards.ts";
 import { OBJECTIVES } from "../engine/objectives.ts";
+import { STARTING_FOLDS } from "../engine/state.ts";
 
 /** The points printed on these cards, added up (scoring effects like Ara or Balena not included). */
 
@@ -44,7 +45,7 @@ async function roomCall(body: object): Promise<Any> {
     headers: { "content-type": "application/json" }, body: JSON.stringify({ token, since: seen ?? undefined, ...body }) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  if (data.phase) { view = data; absorb(data); }   // a room view: keep it, queue its new moves
+  if (data.phase) { view = nameSeats(data); absorb(data); }   // a room view: keep it, queue its new moves
   return data;
 }
 
@@ -67,6 +68,7 @@ function absorb(v: Any) {
     stopReplay();
     return;
   }
+  maybeDeal(v);   // a new game: first its deal, face up (holds back the replay below)
   const last = v.log.length ? v.log[v.log.length - 1].n : -1;
   if (seen === null) { seen = last; return; }   // opened in the middle of a game: start from now
   let upTo: number = seen;
@@ -77,7 +79,7 @@ function absorb(v: Any) {
   }
   if (!v.frames?.length && last > upTo) upTo = last;   // too far behind: jump
   seen = upTo;
-  if (!replaying && queue.length) nextMove();
+  if (!replaying && !dealing && queue.length) nextMove();
 }
 
 function nextMove() {
@@ -135,12 +137,16 @@ const bigUrl = (name: string) => `cards/large/${encodeURIComponent(name)}.jpg`; 
 // real cards print it): with 2+ copies of a family the printed number is wrong, and on many
 // pictures that corner is cut off anyway.
 let deckCopies: Record<string, number> = {};
+let deckFolds: Record<string, number> = {};
 let copiesFor = "";
 function setDeck(variant: string | undefined) {
   if (!variant || variant === copiesFor) return;
   copiesFor = variant;
   deckCopies = {};
-  try { for (const [c, n] of deckContents(variant)) deckCopies[c.name] = (deckCopies[c.name] ?? 0) + n; } catch { /* unknown deck: no numbers */ }
+  deckFolds = {};
+  try {
+    for (const [c, n] of deckContents(variant)) { deckCopies[c.name] = (deckCopies[c.name] ?? 0) + n; deckFolds[c.name] = c.folds; }
+  } catch { /* unknown deck: no numbers */ }
 }
 const copiesBadge = (name: string | null) =>
   name && deckCopies[name] ? h("span", { class: "copies", "aria-hidden": "true" }, String(deckCopies[name])) : null;
@@ -204,7 +210,7 @@ function toast(message: string) {
 
 async function refresh() {
   try {
-    view = await roomCall({ op: "view" });
+    view = nameSeats(await roomCall({ op: "view" }));
     if (token && !view.you) setToken("");   // the server forgot us (left too long ago)
     render();
   } catch (err) {
@@ -217,7 +223,7 @@ async function act(body: object) {
   if (busy) return;
   busy = true;
   try {
-    view = await roomCall(body);
+    view = nameSeats(await roomCall(body));
   } catch (err) {
     toast(errorText(err));
     await refresh();
@@ -236,6 +242,14 @@ function choose(n: number, confirmed = false) {
   }
   if (mine) { playMove(mine.a.t, false); planMove(view.me, mine.a); }   // your own move: its sound and movement
   return act({ op: "act", action: n });
+}
+
+/** A Draw Line card clicked on your turn: Draw, then take that card (as in the game window).
+ *  If the server then offers no such Take (an effect changed the line), you stay in the draw. */
+async function quickDraw(startN: number, name: string) {
+  await choose(startN);
+  const take = view?.game?.legal?.find((x: Any) => x.a.t === "Take" && x.a.card?.name === name);
+  if (take) await choose(take.n);
 }
 
 /** "Discard this card?" with the card shown big; Confirm sends it, Cancel lets you choose again. */
@@ -286,19 +300,41 @@ const clock = (at?: number) => at ? new Date(at).toLocaleTimeString("it-IT", { h
  *  language button: the table needs the room. */
 function topBar(playing = false) {
   return h("header", { class: `top${playing ? " compact" : ""}` },
-    h("span", { class: "logo" }, "Origami"),
     view?.you ? h("span", { class: "who-am-i" }, dot(view.you.color), view.you.name, view.you.admin ? " ★" : "") : null,
     h("button", { type: "button", class: "ghost", "aria-label": t("sound"), "aria-pressed": soundOn(),
       onclick: () => { toggleSound(); render(true); } }, soundOn() ? "🔊" : "🔇"),
     playing ? null : h("button", { type: "button", class: "ghost", onclick: () => { setLang(lang() === "it" ? "en" : "it"); render(true); } },
       lang() === "it" ? "EN" : "IT"),
-    view?.you ? h("button", { type: "button", class: "ghost", onclick: leave }, t("leave")) : null);
+    playing && window.innerWidth >= DESK_MIN_WIDTH ? h("button", { type: "button", class: "ghost", onclick: toggleLayout,
+      title: t(wantsDesk() ? "layout_phone" : "layout_desk") }, wantsDesk() ? "📱" : "🖥") : null,
+    view?.you ? h("button", { type: "button", class: "ghost", onclick: leave }, t("leave")) : null,
+    localStorage.getItem("anki.secret") ? h("button", { type: "button", class: "ghost", title: t("unlock_other"),
+      "aria-label": t("unlock_other"), onclick: toLockScreen }, "🔒") : null);
+}
+
+/** Whoever came in through the site's pattern lock (not the public solo link): back to it
+ * (frontend/app.js keeps the pattern under these keys), to enter another pattern and open
+ * the site's other sections. */
+function toLockScreen() {
+  localStorage.removeItem("anki.secret");
+  localStorage.removeItem("anki.mode");
+  location.href = "../index.html";
 }
 
 async function leave() {
   try { await roomCall({ op: "leave" }); } catch { /* gone anyway */ }
   setToken("");
+  if (ROOM.startsWith("solo-")) return leaveDemo();
   await refresh();
+}
+
+/** Leaving the demo: not to a room (the demo has none), but back to the page it was opened from
+ *  (the proposal page), or else to the demo's start, to choose a new game. */
+function leaveDemo() {
+  let from: URL | null = null;
+  try { from = new URL(document.referrer); } catch { /* no page before */ }
+  if (from && from.origin === location.origin && from.pathname !== location.pathname) location.href = from.href;
+  else location.replace(wantsDesk() ? "#/solo/tavolo" : "#/solo");
 }
 
 // --- Joining: nickname and colour ------------------------------------------------------------------
@@ -327,7 +363,7 @@ function renderJoin() {
     try {
       const joined = await roomCall({ op: "join", name: profile.name, color: profile.color || undefined });
       setToken(joined.token);
-      view = joined.view;
+      view = nameSeats(joined.view);
       render(true);
     } catch (err) { toast(errorText(err)); }
   };
@@ -395,6 +431,21 @@ function deckOf(config: Any) {
   return base + (objectivesSuffix(config.objectivePool ?? OBJECTIVES.map((_, i) => i)) || "+obj");
 }
 
+/** A computer player's own name: its AI's name, or "Greedy" / "Random" (translated). */
+const aiOwnName = (s: Any) => s.kind === "ai" ? (s.aiName || view?.catalog?.find((a: Any) => a.id === s.ai)?.name || t("opp_ai"))
+  : t("opp_" + s.kind);
+
+/** Seats with no name typed (computer players) get their AI's own name, numbered when two
+ *  would be the same ("Goloso 1", "Goloso 2"), as in the game window. */
+function nameSeats(v: Any) {
+  const unnamed = (v?.seats ?? []).filter((s: Any) => !s.name && s.kind !== "human");
+  for (const s of unnamed) {
+    const same = unnamed.filter((o: Any) => aiOwnName(o) === aiOwnName(s));
+    s.name = same.length > 1 ? `${aiOwnName(s)} ${same.indexOf(s) + 1}` : aiOwnName(s);
+  }
+  return v;
+}
+
 function botLabel(b: Any) {
   if (b.kind !== "ai") return t("opp_" + b.kind);
   const ai = view.catalog.find((a: Any) => a.id === b.ai);
@@ -411,7 +462,7 @@ function configSummary() {
     c.characters.length ? h("p", {}, h("b", {}, t("characters") + ": "), c.characters.join(", ")) : null,
     c.objectives ? h("p", {}, h("b", {}, t("setup_objectives"))) : null,
     h("p", {}, h("b", {}, t("computer_players") + ": "),
-      c.bots.length ? c.bots.map((b: Any) => `${b.name} (${t("opp_" + b.kind)})`).join(", ") : "—"));
+      c.bots.length ? c.bots.map((b: Any) => b.name ? `${b.name} (${aiOwnName(b)})` : aiOwnName(b)).join(", ") : "—"));
 }
 
 /** The admin's set-up: every change is sent at once, so the others see it too. */
@@ -434,10 +485,20 @@ function adminSetup(humans: number) {
     },
   }, name)));
   const objectives = h("button", { type: "button", class: "chip" + (c.objectives ? " on" : ""),
-    "aria-pressed": String(!!c.objectives), onclick: () => { c.objectives = !c.objectives; send(); } },
+    "aria-pressed": String(!!c.objectives), onclick: () => {
+      c.objectives = !c.objectives;
+      if (c.objectives) {   // as many as a game deals: 1 per player + 1 (chosen at random)
+        const all = OBJECTIVES.map((_, i) => i).sort(() => Math.random() - 0.5);
+        const n = Math.min(OBJECTIVES.length, total + 1);
+        c.objectivePool = n >= OBJECTIVES.length ? null : all.slice(0, n).sort((a, b) => a - b);
+      }
+      send();
+    } },
     (c.objectives ? "✓ " : "") + t("setup_objectives"));
   const deck = deckOf(c);
-  const fits = view.catalog.filter((a: Any) => a.variant === deck && a.players === total);
+  const fits = view.catalog.filter((a: Any) => a.universal   // a general AI: the games it learned
+    ? (a.pool ?? []).some(([v, n]: [string, number]) => v === deck && n === total)
+    : a.variant === deck && a.players === total);
   const bots = h("div", { class: "seats" }, ...c.bots.map((b: Any, i: number) => {
     const select = h("select", { "aria-label": t("computer_players") }, ...[
       ["random", t("opp_random")], ["greedy", t("opp_greedy")],
@@ -448,7 +509,7 @@ function adminSetup(humans: number) {
       c.bots[i] = select.value.startsWith("ai:") ? { kind: "ai", ai: select.value.slice(3), name: b.name } : { kind: select.value, name: b.name };
       send();
     });
-    const name = h("input", { value: b.name, maxlength: 20, "aria-label": t("rename") }) as HTMLInputElement;
+    const name = h("input", { value: b.name, placeholder: aiOwnName(b), maxlength: 20, "aria-label": t("rename") }) as HTMLInputElement;
     name.addEventListener("change", () => { c.bots[i].name = name.value; send(); });
     name.addEventListener("keydown", (e) => { if (e.key === "Enter") name.blur(); });
     return h("div", { class: "bot" }, select, name,
@@ -483,7 +544,7 @@ function adminSetup(humans: number) {
     }) : null,
     h("h3", {}, t("computer_players")), bots,
     c.bots.length < 5 ? h("button", { type: "button", class: "btn", onclick: () => {
-      c.bots.push({ kind: "greedy", name: `Bot ${c.bots.length + 1}` }); send(); } }, t("add_bot")) : null);
+      c.bots.push({ kind: "greedy", name: "" }); send(); } }, t("add_bot")) : null);
 }
 
 /** The families of a deck with their copies ("families:sea=1,sky=2" -> {sea: 1, sky: 2}),
@@ -546,7 +607,7 @@ function aiPicker(choose: (ai: Any) => void) {
     .filter((n) => n > 0).sort((a, b) => a - b);
   const counts = sizes.length > 1 ? h("div", { class: "chips" }, ...sizes.map((n) =>
     chip(String(n), aiFilter.counts.has(n), toggle(aiFilter.counts, n)))) : null;
-  const fitting = view.catalog.filter(fitsFilter);
+  const fitting = view.catalog.filter((a: Any) => !a.universal && fitsFilter(a));   // (one deck each)
   const list = h("div", { class: "ai-list" }, ...(fitting.length ? fitting.map((a: Any) => {
     const fam = deckFamilies(a.variant);
     const deck = fam ? Object.entries(fam).flatMap(([k, n]) => [icon(k), h("span", { class: "x" }, `×${n}`)]) : ["?"];
@@ -619,10 +680,14 @@ function renderGame() {
   // A card choice glows where that card really is; anything else becomes a button.
   const myHand: string[] = me >= 0 ? g.players[me].hand ?? [] : [];
   const kind = d?.kind;
+  let drawX: Any = null;   // the Draw action: click the deck
+  placeAt = new Map();      // where the new card can go: a glowing slot by that collection
   for (const x of legal) {
     const a = x.a;
     const name = a.card?.name;
-    if (!name) panel.push(x);
+    if (a.t === "StartDraw") drawX = x;
+    else if (a.t === "Place" && mine) placeAt.set(a.collection, x);
+    else if (!name) panel.push(x);
     else if (a.t === "Take" && ["draw", "take", "take_or_play"].includes(kind) && g.line.includes(name)) add(onLine, name, x);
     else if (a.t === "PlayCard" && kind === "choose_play" && d.source === "line" && g.line.includes(name)) add(onLine, name, x);
     else if (a.t === "Discard" && kind === "replace_line" && g.line.includes(name)) add(onLine, name, x);
@@ -632,6 +697,9 @@ function renderGame() {
     else panel.push(x);
   }
   const hot = (m: Map<string, Any[]>, name: string) => (m.has(name) ? () => pickFrom(m.get(name)!) : undefined);
+  // Your turn: a Draw Line card you could draw glows, and one click draws it (Draw, then take it)
+  const quick = (c: string) => !!drawX && g.quickDraw > 0 && (deckFolds[c] ?? 99) <= g.quickDraw;
+  const lineClick = (c: string) => onLine.has(c) ? hot(onLine, c) : quick(c) ? () => quickDraw(drawX.n, c) : undefined;
 
   // cards that just arrived in the Draw Line or in your hand slide in
   const newInLine = fresh(lastLine, g.line);
@@ -639,34 +707,39 @@ function renderGame() {
   lastLine = [...g.line];
   lastHand = [...myHand];
 
+  const desk = deskLayout();
   const n = view.seats.length;
   const others = me >= 0 ? view.seats.map((_: Any, i: number) => (me + i) % n).slice(1) : view.seats.map((_: Any, i: number) => i);
-  const opponents = h("section", { class: "opponents" }, ...others.map((i: number) => playerBox(i, g)));
+  // (table look, 2 players: the opponent laid out like you, name on the left and collections in rows)
+  const opponents = h("section", { class: `opponents${others.length > 1 ? " many" : ""}` },
+    ...others.map((i: number) => desk ? deskPlayer(i, g, false, others.length === 1) : playerBox(i, g)));
 
   const table = h("section", { class: "table" },
     h("div", { class: "piles" },
-      h("div", { class: "pile", "data-zone": "deck" }, card(null, { small: true, label: String(g.deck), onClick: () => {} }), h("small", {}, t("deck"))),
+      // no Draw button: the deck itself glows and is clicked (as in the local game)
+      h("div", { class: "pile", "data-zone": "deck" }, card(null, { small: true, label: String(g.deck),
+        hot: !!drawX, onClick: drawX ? () => choose(drawX.n) : () => {} }), h("small", {}, t("deck"))),
       h("div", { class: "pile", "data-zone": "discard" }, g.discard.length ? card(g.discard[g.discard.length - 1], { small: true, label: String(g.discard.length),
         onClick: () => showList(t("discard"), [...g.discard].reverse()) }) : h("div", { class: "empty small" }), h("small", {}, t("discard"))),
       g.rice ? h("div", { class: "pile" }, card("Carta di riso", { small: true, label: String(g.rice) }), h("small", {}, t("rice"))) : null,
       g.characters.length ? h("div", { class: "pile chars" }, ...g.characters.map((c: string) => card(c, { small: true }))) : null),
-    lastTurns(g),   // right under the deck that ran out
-    objectivesBox(g),
-    h("div", { class: "line" }, ...g.line.map((c: string, i: number) => card(c, { hot: onLine.has(c), onClick: hot(onLine, c), enter: newInLine.has(i) }))),
+    desk ? null : lastTurns(g),   // right under the deck that ran out
+    desk ? null : objectivesBox(g),
+    h("div", { class: "line" }, ...g.line.map((c: string, i: number) => card(c, { hot: onLine.has(c) || quick(c), onClick: lineClick(c), enter: newInLine.has(i) }))),
     g.pool.length ? h("div", { class: "pool" }, h("small", {}, t("set_aside")),
       ...g.pool.map((c: string) => card(c === "?" ? null : c, { small: true, hot: onPool.has(c), onClick: hot(onPool, c) }))) : null,
     g.inPlay ? h("div", { class: "inplay" }, h("small", {}, t("in_play")), card(g.inPlay, { small: true })) : null);
 
-  const myBox = me >= 0 ? playerBox(me, g, true) : null;
+  const myBox = me >= 0 ? (desk ? deskPlayer(me, g, true, true) : playerBox(me, g, true)) : null;
   const hand = me >= 0 ? h("section", { class: "hand" }, ...(g.players[me].hand ?? []).map((c: string, i: number) =>
     card(c, { hot: onHand.has(c), onClick: hot(onHand, c), enter: newInHand.has(i) }))) : null;
 
   const prompt = replaying ? replayBox(g) : over ? finalRanking() : h("section", { class: `prompt${mine ? " mine" : ""}` },
-    h("p", {}, ...(mine ? rich(question(d, g), familyName) : [t("waiting_for", { name: view.seats[g.decider]?.name ?? "" })])),
+    h("p", {}, ...(mine ? rich(question(d, g) + causeText(d), familyName) : [t("waiting_for", { name: view.seats[g.decider]?.name ?? "" })])),
     me < 0 ? h("small", { class: "muted" }, t("watching")) : null,
     mine ? h("div", { class: "actions" }, ...panel.map((x) => actionButton(x, g)),
       g.canUndo ? h("button", { type: "button", class: "btn act undo", onclick: () => act({ op: "undo" }) }, t("undo")) : null) : null,
-    mine && (onHand.size || onLine.size || onPool.size) ? h("small", { class: "muted" }, t("tap_glowing")) : null);
+    mine && (onHand.size || onLine.size || onPool.size || placeAt.size || g.line.some(quick)) ? h("small", { class: "muted" }, t("tap_glowing")) : null);
 
   const admin = view.you.admin && view.phase === "playing" && !replaying ? h("section", { class: "admin-bar" },
     ...view.seats.map((s: Any, i: number) => s.kind === "human" && !s.online
@@ -676,12 +749,158 @@ function renderGame() {
 
   const log = h("section", { class: "log" },
     h("h3", {}, t("show_log")),
-    // the last 30 moves, newest first, each with its time (hh:mm, on this phone's clock)
-    h("ul", {}, ...view.log.slice(-30).reverse().map((e: Any) =>
+    // the moves, newest first, each with its time (hh:mm, on this phone's clock); the table
+    // look shows them all (the list scrolls), the phone the last 30
+    h("ul", {}, ...view.log.slice(desk ? 0 : -30).reverse().map((e: Any) =>
       h("li", {}, h("time", {}, clock(e.at)), logLine(e)))));
 
-  app.replaceChildren(h("div", { class: "screen game" }, topBar(true), opponents, table, prompt, hand, myBox, admin, log,
+  if (desk) {   // computer or tablet: like the desktop game (table on the left, panel on the right)
+    app.replaceChildren(h("div", { class: "screen game desk" }, topBar(true),
+      h("div", { class: "desk-grid" },
+        h("div", { class: "felt" }, opponents, table, myBox, hand),
+        h("aside", { class: "side" }, prompt, lastTurns(g), showArea, objectivesBox(g), admin, log)),
+      replaying ? null : peekBox(g)));
+    return;
+  }
+  // the demo on a phone: no top bar, the whole screen is the game
+  const bar = ROOM.startsWith("solo-") ? null : topBar(true);
+  app.replaceChildren(h("div", { class: "screen game" }, bar, opponents, table, prompt, hand, myBox, admin, log,
     replaying ? null : peekBox(g)));
+}
+
+// --- Two looks: phone (one column) or table (computer/tablet, like the desktop game) -------------
+
+const DESK_MIN_WIDTH = 900;   // narrower than this: always the phone look
+const wantsDesk = () => localStorage.getItem("origami.layout") === "desk";
+function deskLayout(): boolean {
+  const on = wantsDesk() && window.innerWidth >= DESK_MIN_WIDTH;
+  document.body.classList.toggle("desk", on);
+  return on;
+}
+function toggleLayout() {
+  localStorage.setItem("origami.layout", wantsDesk() ? "phone" : "desk");
+  render(true);
+}
+let resizeTimer = 0;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(() => { if (view?.game) render(true); }, 150);
+});
+
+/** A player on the table look, as in the game window: the two collections in rows, every card
+ *  overlapping the next with only its top strip showing, the top one whole. wide: you, or the only
+ *  opponent: name, points and (an opponent's) face-down hand on the left, the rows on the right. */
+/** The table look's show area (as in the local game): the card under the mouse, big, in the free
+ *  space of the right panel. One element kept across renders; filled by the mouse, below. */
+const showArea = h("div", { class: "show-area", "aria-hidden": "true" });
+let hovered = "";
+document.addEventListener("mouseover", (e) => {
+  if (!document.body.classList.contains("desk")) return;
+  const img = (e.target as Element).closest?.(".card")?.querySelector("img");
+  const src = img?.getAttribute("src") ?? "";
+  if (src === hovered || (!src && (e.target as Element).closest?.(".show-area"))) return;
+  hovered = src;
+  showArea.replaceChildren(...(src ? [h("img", { src, alt: "" })] : []));
+});
+
+function deskPlayer(i: number, g: Any, me = false, wide = false) {
+  const box = playerBox(i, g, me);
+  if (wide) box.classList.add("wide");
+  box.querySelector(".stacks")?.replaceWith(h("div", { class: "rows" },
+    ...g.players[i].collections.map((col: string[], k: number) => h("div", { class: "crow" },
+      // no zoom on the table look: the card under the mouse shows big in the panel
+      ...col.map((c: string) => card(c, { onClick: () => {} })),
+      me ? placeSlot(k) : null))));
+  if (wide && !me) {   // the opponent's hand, face down, under the name
+    box.querySelector(".name")?.append(h("div", { class: "backs", "aria-hidden": "true" },
+      ...Array.from({ length: g.players[i].handSize }, () => h("span", { class: "bk" }))));
+  }
+  return box;
+}
+
+
+// --- The opening deal, face up (RULES.md §2) ------------------------------------------------------
+//
+// The server deals the starting hands at once; the first time this page sees a new game it
+// replays that deal card by card, face up, with each player's folds adding up, so everyone
+// sees the rule at work: a player with 10 folds or more gets no more cards. Then: who starts.
+
+const DEAL_MS = 420;
+let dealing = false;
+
+/** The deal one card at a time, rebuilt from the hands: seat after seat, each hand's next card,
+ *  skipping hands already used up (those players had reached 10 folds). */
+function dealOrder(hands: string[][]): [number, string][] {
+  const given = hands.map(() => 0);
+  const order: [number, string][] = [];
+  for (let seat = 0; hands.some((hand, i) => given[i] < hand.length); seat = (seat + 1) % hands.length) {
+    if (given[seat] < hands[seat].length) order.push([seat, hands[seat][given[seat]++]]);
+  }
+  return order;
+}
+
+function maybeDeal(v: Any) {
+  const deal = v.game?.deal;
+  if (dealing || !deal || v.phase !== "playing") return;
+  const key = `origami.dealt.${ROOM}`;
+  if (localStorage.getItem(key) === String(deal.id)) return;   // seen already
+  localStorage.setItem(key, String(deal.id));
+  // opened in the middle of a game: no deal to show
+  // (the computer players may have moved already; your own move means the game is well on)
+  if (v.me >= 0 ? v.log.some((e: Any) => e.seat === v.me) : v.log.length > 12) return;
+  showDeal(deal, v);
+}
+
+function showDeal(deal: Any, v: Any) {
+  dealing = true;
+  setDeck(v.game.variant);
+  const order = dealOrder(deal.hands);
+  const folds: number[] = deal.hands.map(() => 0);
+  const rows: HTMLElement[] = deal.hands.map(() => h("div", { class: "deal-cards" }));
+  const counts: HTMLElement[] = deal.hands.map(() => h("b", { class: "deal-folds" }));
+  const count = (i: number) => {
+    counts[i].textContent = t("deal_folds", { n: folds[i], goal: STARTING_FOLDS });
+    counts[i].classList.toggle("done", folds[i] >= STARTING_FOLDS);
+  };
+  deal.hands.forEach((_: Any, i: number) => count(i));
+  const seat = (i: number) => h("div", { class: "deal-seat", style: `--seat:${v.seats[i]?.color ?? "#888"}` },
+    h("div", { class: "deal-who" }, dot(v.seats[i]?.color ?? "#888"), h("span", {}, v.seats[i]?.name ?? ""), counts[i]), rows[i]);
+  const foot = h("div", { class: "deal-foot" });
+  const box = h("div", { class: "overlay deal" }, h("div", { class: "sheet deal-sheet" },
+    h("h2", {}, t("deal_title")), h("p", { class: "muted" }, t("deal_rule", { folds: STARTING_FOLDS })),
+    ...deal.hands.map((_: Any, i: number) => seat(i)), foot));
+  let k = 0;
+  let timer = 0;
+  const give = (animate: boolean) => {
+    const [i, name] = order[k++];
+    folds[i] += deckFolds[name] ?? 0;
+    rows[i].append(card(name, { small: true, enter: animate }));
+    count(i);
+  };
+  const close = () => {
+    clearTimeout(timer);
+    box.remove();
+    dealing = false;
+    if (!replaying && queue.length) nextMove();
+    render(true);
+  };
+  const end = () => foot.replaceChildren(
+    h("p", { class: "deal-start" }, t(folds.filter((f) => f === Math.min(...folds)).length > 1 ? "deal_starts_tie" : "deal_starts",
+      { name: v.seats[deal.starting]?.name ?? "" })),
+    h("button", { type: "button", class: "btn primary", onclick: close }, t("deal_go")));
+  const step = () => {
+    if (k >= order.length) return end();
+    give(true);
+    play("take", 0.6);
+    timer = window.setTimeout(step, DEAL_MS);
+  };
+  foot.append(h("button", { type: "button", class: "btn", onclick: () => {
+    clearTimeout(timer);
+    while (k < order.length) give(false);
+    end();
+  } }, t("deal_skip")));
+  document.body.append(box);
+  timer = window.setTimeout(step, 300);
 }
 
 // --- Moving cards (see animate.ts) ------------------------------------------------------------------
@@ -740,23 +959,36 @@ function handCount(p: Any) {
     `${p.handSize}/${p.handLimit}`, icon);
 }
 
+/** Your collections that can take the new card (Place), set by renderGame: collection -> action. */
+let placeAt = new Map<number, Any>();
+
+/** As in the local game: an empty glowing slot beside the collection; click it to put the card there. */
+function placeSlot(k: number) {
+  const x = placeAt.get(k);
+  if (!x) return null;
+  return h("button", { type: "button", class: "place-slot", "aria-label": describe(x.a, view.game),
+    onclick: (e: Event) => { e.stopPropagation(); choose(x.n); } }, t("here"));
+}
+
 function playerBox(i: number, g: Any, me = false) {
   const p = g.players[i];
   const seat = view.seats[i];
   const turn = g.decider === i && (view.phase !== "over" || !!replaying);
   const canRename = i === view.me || seat.kind !== "human";
-  const stack = (col: string[]) => h("div", { class: "stack" },
+  // phone: a tap on the collections (and only there) opens them big
+  const stack = (col: string[], k: number) => h("div", { class: "stack", onclick: () => inspect(i) },
     col.length ? card(col[col.length - 1], { small: !me, label: String(col.length), onClick: () => inspect(i) })
-      : h("div", { class: `empty${me ? "" : " small"}` }));
+      : h("div", { class: `empty${me ? "" : " small"}` }),
+    me ? placeSlot(k) : null);
   return h("div", {
     class: `player${turn ? " turn" : ""}${me ? " me" : ""}${g.winners?.includes(i) ? " winner" : ""}${seat.online ? "" : " away"}`,
-    style: `--seat:${seat.color}`, onclick: () => inspect(i), "data-seat": String(i),
+    style: `--seat:${seat.color}`, "data-seat": String(i),
   },
     h("div", { class: "name" },
       h("button", { type: "button", class: "ghost", onclick: canRename ? (e: Event) => { e.stopPropagation(); rename(i); } : undefined },
         dot(seat.color), seat.name + (canRename ? " ✎" : "") + (seat.online ? "" : ` · ${t("away")}`)),
       h("span", { class: "stats" }, `${p.score} ${t("pts")} · `, handCount(p))),
-    h("div", { class: "stacks" }, stack(p.collections[0]), stack(p.collections[1])));
+    h("div", { class: "stacks" }, stack(p.collections[0], 0), stack(p.collections[1], 1)));
 }
 
 // --- Zooming in: a player's collections, full screen -----------------------------------------------
@@ -922,6 +1154,15 @@ function describe(a: Any, g: Any = view.game): string {
 }
 
 /** The question for a decision: the same words as the Python game (play.py). */
+/** " (because of Mario's Zebra)": which card, and whose, the question comes from. */
+function causeText(d: Any): string {
+  // (the hand limit and the Objectives come at the end of a turn, not from a card)
+  if (!d?.cause || ["main", "hand_limit", "objective"].includes(d.kind)) return "";
+  const { seat, card } = d.cause;
+  return " " + (seat === view.me ? t("cause_yours", { card })
+    : t("cause_other", { card, name: view.seats[seat]?.name ?? "" }));
+}
+
 function question(d: Any, g: Any): string {
   if (!d) return "";
   const fam = d.family ? familyMarker(d.family) : "";   // shown as the family's symbol
@@ -1010,8 +1251,7 @@ function replayBox(g: Any) {
   return h("section", { class: "prompt replay", style: `--seat:${seat.color}` },
     h("div", { class: "move" },
       thumb ? card(thumb, { small: true }) : null,
-      h("div", {}, h("b", {}, dot(seat.color), seat.name), h("p", {}, text))),
-    queue.length ? h("small", { class: "muted" }, t(queue.length === 1 ? "moves_left_one" : "moves_left", { n: queue.length })) : null);
+      h("div", {}, h("b", {}, dot(seat.color), seat.name), h("p", {}, text))));
 }
 
 /** The end: everyone's place, points and origami; the admin can go back to the waiting room. */
@@ -1074,18 +1314,98 @@ function showMenu(items: [string, () => void][]) {
 
 // --- Start: ask the server now, then every 2 seconds --------------------------------------------------
 
-/** #/solo (the showcase page's "Play against the AI"): the server makes a room with the
- *  AI already seated and the game started; this page then opens it as usual. */
-async function startSolo() {
-  app.replaceChildren(h("div", { class: "lobby" }, h("p", {}, t("solo_starting"))));
+/** #/solo (the showcase page's "Play against the AI"): first the visitor chooses the game
+ *  (2 families, and no or 2 Characters) among those an AI has learned; then the server
+ *  makes a room with that AI already seated and the game started, and this page opens
+ *  it as usual. #/solo/tavolo: the same, with the table view. */
+type SoloGame = { families: string[]; characters: string[] };
+let soloGames: SoloGame[] = [];
+const soloPick = { families: new Set<string>(), characters: new Set<string>() };
+
+async function soloPost(body: Record<string, unknown>) {
   const res = await fetch(`${API}/public/origami/solo`, { method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ op: "solo", name: profile.name || t("solo_guest"), color: profile.color }) });
+    headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.room) {
-    app.replaceChildren(h("div", { class: "lobby" },
-      h("p", {}, errorText(new Error(data.error || `HTTP ${res.status}`))),
-      h("button", { class: "btn", type: "button", onclick: () => location.reload() }, t("retry"))));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function soloFailed(err: unknown) {
+  app.replaceChildren(h("div", { class: "lobby" }, h("p", {}, errorText(err)),
+    h("button", { class: "btn", type: "button", onclick: () => location.reload() }, t("retry"))));
+}
+
+/** A spinner in the middle of the screen, while the demo loads (label read by screen readers). */
+function showSpinner(label: string) {
+  app.replaceChildren(h("div", { class: "solo-loading" },
+    h("div", { class: "spinner", role: "status", "aria-label": label })));
+}
+
+async function soloChoose() {
+  localStorage.setItem("origami.layout", location.hash.startsWith("#/solo/tavolo") ? "desk" : "phone");
+  showSpinner(t("solo_loading"));
+  try {
+    // The demo: no Characters (and no Objectives), so only the games without them
+    soloGames = ((await soloPost({ op: "solo_games" })).games ?? [])
+      .filter((g: SoloGame) => !g.characters.length);
+  } catch (err) {
+    soloFailed(err);
+    return;
+  }
+  if (!soloGames.length) return startSolo(null);   // nothing to choose: the showcase game
+  if (soloGames.length === 1) {
+    soloGames[0].families.forEach((f) => soloPick.families.add(f));
+  }
+  drawSoloChoice();
+}
+
+/** Some game an AI knows has these families and Characters (and maybe more). */
+const soloPossible = (families: string[], characters: string[]) => soloGames.some((g) =>
+  families.every((f) => g.families.includes(f)) && characters.every((c) => g.characters.includes(c)));
+
+function drawSoloChoice() {
+  const fams = [...soloPick.families], chars = [...soloPick.characters];
+  const ready = fams.length === 2 && soloGames.some((g) => g.families.every((f) => soloPick.families.has(f))
+    && g.characters.length === chars.length && g.characters.every((c) => soloPick.characters.has(c)));
+  const toggle = (set: Set<string>, key: string) => () => {
+    if (set.has(key)) set.delete(key); else set.add(key);
+    drawSoloChoice();
+  };
+  const familyButton = (k: string) => {
+    const on = soloPick.families.has(k);
+    const ok = on || (fams.length < 2 && soloPossible([...fams, k], chars));
+    return h("button", { type: "button", class: `solo-fam${on ? " on" : ""}`, disabled: ok ? null : "",
+      "aria-pressed": on, onclick: toggle(soloPick.families, k) }, icon(k), h("span", {}, familyName(k)));
+  };
+  // Characters and Objectives: shown, but locked (not in the demo)
+  const characterButton = (c: string) => h("button", { type: "button", class: "chip solo-char",
+    disabled: "", "aria-disabled": "true" }, c);
+  const objectivesSwitch = h("label", { class: "solo-lock" },
+    h("span", { class: "switch off", "aria-hidden": "true" }, h("span", { class: "knob" })),
+    h("span", {}, "🔒 " + t("objectives_title")));
+  const hint = fams.length < 2 ? t("solo_pick_families") : ready ? "" : t("solo_no_ai");
+  app.replaceChildren(h("div", { class: "lobby solo-choose" },
+    h("h2", {}, t("solo_choose_title")),
+    h("p", { class: "muted" }, t("solo_choose_families")),
+    h("div", { class: "solo-fams" }, ...FAMILIES.map(familyButton)),
+    h("p", { class: "muted" }, t("solo_characters_locked")),
+    h("div", { class: "chips solo-chars locked" }, ...CHARACTERS.map(characterButton)),
+    h("div", { class: "solo-locks" }, objectivesSwitch),
+    h("p", { class: "muted" }, t("solo_objectives_locked")),
+    h("button", { class: "btn primary solo-play", type: "button", disabled: ready ? null : "",
+      onclick: () => startSolo({ families: fams, characters: chars }) }, t("solo_play")),
+    hint ? h("p", { class: "muted center" }, hint) : null));
+}
+
+async function startSolo(choice: SoloGame | null) {
+  showSpinner(t("solo_starting"));
+  let data: Any;
+  try {
+    data = await soloPost({ op: "solo", name: t("solo_you"), color: profile.color,
+      ...(choice ?? {}) });
+    if (!data.room) throw new Error("no_ai");
+  } catch (err) {
+    soloFailed(err);
     return;
   }
   localStorage.setItem(`origami.token.${data.room}`, data.token);
@@ -1094,7 +1414,7 @@ async function startSolo() {
 
 window.addEventListener("hashchange", () => location.reload());
 if (location.hash.startsWith("#/solo")) {
-  startSolo().catch((err) => app.replaceChildren(h("p", {}, errorText(err))));
+  soloChoose().catch(soloFailed);
 } else {
   refresh();
   setInterval(() => { if (!document.hidden && !busy) refresh(); }, 2000);

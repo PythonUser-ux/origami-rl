@@ -150,14 +150,24 @@ def test_start_screen_changes_settings_and_starts(screen):
     setup._press_start()
     assert settings.characters == set(CHARACTER_NAMES)  # clicking every name chose them all
     assert settings.objectives                     # ...and switched the Objectives on
+    # (switched on: every Objective may come out, players + 1 of them dealt: plain "+obj")
+    assert settings.objective_pool == set(range(10)) and settings.objective_count is None
     assert started and settings.deck() == "sea_x2+chars:" + ",".join(CHARACTER_NAMES) + "+obj"
     settings.characters.clear()
     assert settings.deck() == "sea_x2+obj"
+    settings.change_objective_count(-1)            # one fewer: the number joins the deck name
+    assert settings.deck() == f"sea_x2+obj{settings.players}"
+    settings.objective_pool -= {0}
+    assert settings.deck() == f"sea_x2+obj{settings.players}:1,2,3,4,5,6,7,8,9"
+    settings.change_objective_count(+1)            # back to players + 1: no number
+    assert settings.deck() == "sea_x2+obj:1,2,3,4,5,6,7,8,9"
+    settings.objective_pool = set(range(10))
     settings.objectives = False
     assert settings.deck() == "sea_x2"
     # 2 languages, players -/+, 9 families x (-, +, Single cards), 10 Characters, 1 seat,
-    # Objectives, 1 name box, "any saved AI", Start, Sounds
-    assert n == 47
+    # Objectives, 1 name box, "any saved AI", Start, Sounds; minus 9 grayed "-" (players at
+    # 2, the 8 families at 0 copies: they cannot go lower)
+    assert n == 38
 
 
 def test_a_too_small_deck_is_refused():
@@ -933,7 +943,7 @@ def test_with_no_characters_per_deck_every_character_shows_red(screen, tmp_path,
     page.series_m = 0
     page.draw((0, 0))
     chips = [(r, c) for r, c in page.buttons if getattr(c, "__name__", "") == "<lambda>"
-             and r.h == 28 and r.y > 470]
+             and r.h == 28 and r.y > 445]   # (the Characters row)
     assert chips and all(screen.surface.get_at((r.centerx, r.y + 3))[:3] == LEFT_OUT_RED
                for r, _ in chips[:3])
     page._use_character("Ninja")                     # a click: Ninja, 1 per deck
@@ -963,3 +973,64 @@ def test_test_against_offers_the_series_range_for_one_ai_for_all(screen, tmp_pat
     normal = page._tests_for(general=False).tests
     assert lab.SPECIALISTS not in normal and f"ai:{other['id']}" not in normal
     assert page._tests_for(mixed=page._mixed_pool()).tests == page.train.tests
+
+
+def test_the_tutorial_explains_a_whole_game(screen):
+    """The tutorial's fixed game: you start; its lessons come one at a time, the game
+    waits while one is open, "Got it" closes it, and the game reaches its end."""
+    from origami_rl import gui_tutorial
+    from origami_rl.gui import Target, tutorial_zones
+    game = Controller(gui_tutorial.DECK, gui_tutorial.SEED, gui_tutorial.OPPONENT)
+    assert game.state.starting_player == 0
+    tutorial = gui_tutorial.Tutorial()
+    rng = random.Random(0)
+    shown = []
+    for _ in range(5000):
+        tutorial.update(game)
+        if tutorial.blocking():
+            shown.append(tutorial.queue[0])
+            screen.draw(game, (0, 0), None)
+            tutorial.draw(screen, (0, 0), Target, tutorial_zones(screen))
+            [got_it] = [t for t in screen.targets if t.on_click == tutorial.next]
+            assert screen.clicked(got_it.rect.center) is None   # never a move
+            continue
+        if game.over:
+            break
+        if game.waiting_for_you():
+            game.choose(rng.choice(game.legal()))
+        else:
+            game.advance_one()
+    assert game.over
+    assert shown[:4] == ["welcome", "cards", "table", "your_turn"]
+    assert shown[-1] == "game_over" and len(shown) == len(set(shown))
+
+
+def test_skipping_the_tutorial_stops_its_lessons():
+    from origami_rl import gui_tutorial
+    game = Controller(gui_tutorial.DECK, gui_tutorial.SEED, gui_tutorial.OPPONENT)
+    tutorial = gui_tutorial.Tutorial()
+    tutorial.update(game)
+    assert tutorial.blocking()
+    tutorial.skip()
+    tutorial.update(game)
+    assert not tutorial.blocking()
+
+
+def test_objectives_drop_down_and_count(screen):
+    from origami_rl.engine.cards import objectives_count
+    from origami_rl.engine.state import new_game
+    from origami_rl.gui_setup import SetupScreen, Settings
+    settings = Settings()
+    setup = SetupScreen(screen.surface, settings, lambda: None)
+    setup._toggle_objectives()
+    setup._toggle_objective_menu()
+    setup.draw((0, 0))
+    first = setup.buttons[0]                       # the open list's rows come first
+    first.on_click()                               # unchecks the first Objective
+    assert 0 not in settings.objective_pool
+    setup.buttons[11].on_click()                   # a click outside closes the list
+    assert not setup.objectives_menu
+    settings.objective_count = 2
+    variant = settings.deck()
+    assert objectives_count(variant) == 2
+    assert len(new_game(1, variant, num_players=3).objectives) == 2

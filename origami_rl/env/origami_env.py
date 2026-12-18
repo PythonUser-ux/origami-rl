@@ -34,6 +34,11 @@ def own_table(agent, table: ActionTable) -> ActionTable:
     return table if mine is None or mine.signature == table.signature else mine
 
 
+# Safety net: this many moves in a row by the others (no decision of the agent between)
+# means a loop: the game is cut short (truncated).
+MAX_OTHER_MOVES = 20_000
+
+
 class OrigamiEnv(gym.Env):
     """One agent plays Origami against an opponent that lives inside the environment."""
 
@@ -92,6 +97,7 @@ class OrigamiEnv(gym.Env):
         if self.needs_memory():  # someone at the table remembers the cards they see
             start_tracking(self.state)
         self.agent_decisions = 0
+        self.stalled = False
         self._advance_to_agent()
         return self._observation(), self._info()
 
@@ -107,8 +113,12 @@ class OrigamiEnv(gym.Env):
         return {"action_mask": self.table.mask(self.state)}
 
     def _advance_to_agent(self) -> None:
-        """Play forced decisions and the opponent's decisions until the agent must choose."""
-        while not self.state.game_over:
+        """Play forced decisions and the opponent's decisions until the agent must choose.
+        Safety net: if the others make MAX_OTHER_MOVES moves in a row (a loop the rules
+        did not foresee), the game is cut short (`stalled`: step says truncated)."""
+        for _ in range(MAX_OTHER_MOVES):
+            if self.state.game_over:
+                return
             mask = self.table.mask(self.state)
             legal = np.flatnonzero(mask)
             if len(legal) == 1:                       # only one option: no real choice
@@ -126,6 +136,7 @@ class OrigamiEnv(gym.Env):
                 if theirs[number] == 0:
                     raise ValueError(f"the opponent chose an illegal action: {number}")
                 apply_action(self.state, table.decode(number))
+        self.stalled = True
 
     # --- One decision ------------------------------------------------------------------
 
@@ -141,7 +152,8 @@ class OrigamiEnv(gym.Env):
         self._advance_to_agent()
 
         terminated = self.state.game_over
-        truncated = not terminated and self.agent_decisions >= self.max_agent_decisions
+        truncated = not terminated and (self.agent_decisions >= self.max_agent_decisions
+                                        or self.stalled)
         reward = self._final_reward() if terminated else 0.0
         return self._observation(), reward, terminated, truncated, self._info()
 

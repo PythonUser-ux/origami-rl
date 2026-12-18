@@ -2,7 +2,8 @@
 
 Each game: the deck, the players, the seed and, for every step, the action number
 chosen plus fingerprints (sha1) of the legal action numbers and of the deciding
-player's observation (with and without the memory of seen cards). The TypeScript
+player's observation (with and without the memory of seen cards), then the same three
+in the general layout (a general AI's menu and inputs, UNIVERSAL_VARIANT). The TypeScript
 engine replays the same seeds and actions and must produce the same fingerprints.
 
 Run from the origami project:  PYTHONPATH=. .venv/Scripts/python web/test/make_traces.py
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from origami_rl.engine.rules import apply_action, score, start_tracking, winners
 from origami_rl.engine.state import new_game
-from origami_rl.env.actions import ActionTable
+from origami_rl.env.actions import UNIVERSAL_VARIANT, ActionTable
 from origami_rl.env.observation import Observer
 
 ALL = "families:" + ",".join(f"{k}=1" for k in
@@ -40,6 +41,10 @@ def trace(variant: str, players: int, seed: int) -> dict:
     start_tracking(state)
     table = ActionTable(variant)
     plain, memory = Observer(variant, players), Observer(variant, players, memory=True)
+    # the general layout (a general AI at this table): its own menu and inputs
+    general = ActionTable(UNIVERSAL_VARIANT)
+    wide = Observer(variant, players, universal=True)
+    wide_memory = Observer(variant, players, memory=True, universal=True)
     choose = random.Random(seed * 7 + 1)
     steps = []
     while not state.game_over and len(steps) < 3000:
@@ -47,8 +52,10 @@ def trace(variant: str, players: int, seed: int) -> dict:
                                                            fromlist=["x"]).legal_actions(state))
         who = state.decider
         number = choose.choice(legal)
+        general_legal = sorted(general.encode(table.decode(n)) for n in legal)
         steps.append([number, sha(legal), sha(plain.observe(state, who)),
-                      sha(memory.observe(state, who))])
+                      sha(memory.observe(state, who)), sha(general_legal),
+                      sha(wide.observe(state, who)), sha(wide_memory.observe(state, who))])
         apply_action(state, table.decode(number))
     return {"variant": variant, "players": players, "seed": seed, "steps": steps,
             "scores": [score(p, state) for p in state.players], "winners": winners(state),

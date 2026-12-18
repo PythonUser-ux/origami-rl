@@ -22,7 +22,7 @@ export function saveGame(s: GameState) {
     inPlay: s.inPlay?.name ?? null, inPlayPaid: names(s.inPlayPaid), variant: s.variant,
     rice: s.rice, pool: names(s.pool),
     gives: s.gives.map(([a, b, c]) => [a, b, c.name] as [number, number, string]),
-    picked: s.picked, placedThisTurn: [...s.placedThisTurn], specialsUsed: [...s.specialsUsed],
+    picked: s.picked, cause: s.cause, placedThisTurn: [...s.placedThisTurn], specialsUsed: [...s.specialsUsed],
     characters: names(s.characters), monkUsed: s.monkUsed, lookRequest: s.lookRequest,
     known: s.known ? s.known.map((row) => row.map(names)) : null,
     objectives: s.objectives,
@@ -43,7 +43,7 @@ export function loadGame(g: SavedGame): GameState {
     inPlay: g.inPlay ? cardNamed(g.inPlay) : null, inPlayPaid: cards(g.inPlayPaid),
     variant: g.variant, rice: g.rice, pool: cards(g.pool),
     gives: g.gives.map(([a, b, c]) => [a, b, cardNamed(c)] as [number, number, Card]),
-    picked: g.picked, placedThisTurn: new Set(g.placedThisTurn),
+    picked: g.picked, cause: g.cause ?? null, placedThisTurn: new Set(g.placedThisTurn),
     specialsUsed: new Set(g.specialsUsed), characters: cards(g.characters), monkUsed: g.monkUsed,
     lookRequest: g.lookRequest, known: g.known ? g.known.map((row) => row.map(cards)) : null,
     objectives: g.objectives ?? [],   // (games saved before the expansion: none)

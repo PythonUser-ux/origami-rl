@@ -136,21 +136,29 @@ const DECKS: Record<string, Family> = {
 // The Objectives expansion is switched on by this ending of the deck name ("sea_x3+obj").
 // It adds no cards, but an AI trained with it only plays games with it.
 export const OBJECTIVES_SUFFIX = "+obj";
-// "+obj" = all the Objectives may come out; "+obj:0,3,7" = only these (cards.py, same rules)
-const OBJECTIVES_END = /\+obj(?::([\d,]+))?$/;
+// "+obj" = all the Objectives may come out; "+obj:0,3,7" = only these; a number after "obj"
+// is how many a game deals ("+obj2:0,3,7"; none: players + 1). cards.py, same rules.
+const OBJECTIVES_END = /\+obj(\d+)?(?::([\d,]+))?$/;
 export const hasObjectives = (variant: string) => OBJECTIVES_END.test(variant);
 export const withoutObjectives = (variant: string) => variant.replace(OBJECTIVES_END, "");
 /** The Objectives a deck name allows: null = all of them, else their numbers in order. */
 export function chosenObjectives(variant: string): number[] | null {
   const m = OBJECTIVES_END.exec(variant);
-  if (!m || m[1] === undefined) return null;
-  return [...new Set(m[1].split(",").filter(Boolean).map(Number))].sort((a, b) => a - b);
+  if (!m || m[2] === undefined) return null;
+  return [...new Set(m[2].split(",").filter(Boolean).map(Number))].sort((a, b) => a - b);
 }
-/** The end of a deck name for these Objectives: "+obj" (all), "+obj:1,4" (some), "" (none). */
-export function objectivesSuffix(chosen: Iterable<number>, total = 10): string {
+/** How many Objectives a game with this deck name deals: null = players + 1. */
+export function objectivesCount(variant: string): number | null {
+  const m = OBJECTIVES_END.exec(variant);
+  return m && m[1] ? Number(m[1]) : null;
+}
+/** The end of a deck name for these Objectives: "+obj" (all), "+obj:1,4" (some), "" (none);
+ *  with count, how many a game deals ("+obj2:1,4"). */
+export function objectivesSuffix(chosen: Iterable<number>, total = 10, count: number | null = null): string {
   const list = [...new Set(chosen)].sort((a, b) => a - b);
   if (!list.length) return "";
-  return list.length >= total ? OBJECTIVES_SUFFIX : OBJECTIVES_SUFFIX + ":" + list.join(",");
+  const start = OBJECTIVES_SUFFIX + (count ? String(count) : "");
+  return list.length >= total ? start : start + ":" + list.join(",");
 }
 
 /** A deck name -> (card, copies) pairs, exactly like cards.deck_contents in Python. */
@@ -201,4 +209,27 @@ export function buildDeck(variant: string): Card[] {
   const deck: Card[] = [];
   for (const [c, n] of deckContents(variant)) for (let i = 0; i < n; i++) deck.push(c);
   return deck;
+}
+
+/** The families in a deck, with how many copies of each (cards.deck_families in Python):
+ *  "families:sea=1,farm=2" -> {sea: 1, farm: 2}. A family whose cards were changed one
+ *  by one has no whole number of copies: null. A deck that cannot be read -> {}. */
+export function deckFamilies(variant: string): Record<string, number | null> {
+  const base = variant.split("+chars:")[0];
+  let contents: Family;
+  try {
+    contents = base ? deckContents(base) : [];
+  } catch {
+    return {};
+  }
+  const result: Record<string, number | null> = {};
+  for (const [key, cards] of Object.entries(FAMILIES)) {
+    const counts = new Map<string, number>(cards.map(([c]) => [c.name, 0]));
+    for (const [c, n] of contents) if (counts.has(c.name)) counts.set(c.name, counts.get(c.name)! + n);
+    if (![...counts.values()].some((n) => n)) continue;
+    const ratios = new Set(cards.map(([c, printed]) => counts.get(c.name)! / printed));
+    const n = ratios.size === 1 ? [...ratios][0] : null;
+    result[key] = n !== null && Number.isInteger(n) ? n : null;
+  }
+  return result;
 }

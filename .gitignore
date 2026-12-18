@@ -14,6 +14,7 @@ checkpoints/
 
 # Published material of the real game: never in this repository
 assets/cards/
+assets/objectives/
 assets/source/
 assets/retake.txt
 docs/RULES.md
@@ -24,3 +25,4 @@ assets/sounds/
 web/pages/
 
 node_modules/
+.lab_settings.json

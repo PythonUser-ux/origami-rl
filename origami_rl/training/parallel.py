@@ -16,6 +16,7 @@ many workers there are, or which worker plays which game: 1 core or 32 cores giv
 exactly the same training.
 """
 
+import multiprocessing
 import os
 from concurrent.futures import ProcessPoolExecutor
 
@@ -48,9 +49,11 @@ class Worker:
 
     def __init__(self, conditions, practice: str, margin_bonus: float, folder, obs_size: int,
                  n_actions: int, hidden=DEFAULT_HIDDEN, memory: bool = False, pool=None,
-                 universal: bool = False):
+                 universal: bool = False, counter=None):
         """pool, universal: a general AI (see OrigamiEnv): its games are dealt from
-        `pool`, [(deck name, players), ...]."""
+        `pool`, [(deck name, players), ...]. counter: a number shared by all the workers,
+        +1 after every practice game (the Lab shows "games m/512" with it)."""
+        self.counter = counter
         from origami_rl.training.lab import make_baseline  # (lab imports this module)
         torch.set_num_threads(1)  # one core each: the workers already use all of them
         self.conditions, self.folder, self.memory = conditions, folder, memory
@@ -103,6 +106,9 @@ class Worker:
                     self._set_opponents(self.practice_env, self.past[pick - 1])
             episodes.append(play_episode(self.practice_env, self.learner,
                                          np.random.default_rng(seed), seed=seed))
+            if self.counter is not None:   # one more game played (several workers add
+                with self.counter.get_lock():   # to it at once: the lock keeps it right)
+                    self.counter.value += 1
         return episodes
 
     def test(self, weights, kind: str, seeds: list[int], opponent=None) -> tuple[int, int]:
@@ -196,8 +202,11 @@ class GamePool:
                  n_actions: int, workers: int | None = None, hidden=DEFAULT_HIDDEN,
                  memory: bool = False, pool=None, universal: bool = False):
         self.workers = workers or default_workers()
+        # practice games finished in the current update, counted by the workers themselves
+        # (a number in memory that every process can see: multiprocessing.Value)
+        self.counter = multiprocessing.Value("i", 0)
         args = (conditions, practice, margin_bonus, folder, obs_size, n_actions, tuple(hidden),
-                memory, pool, universal)
+                memory, pool, universal, self.counter)
         if self.workers == 1:
             self.local, self.executor = Worker(*args), None
         else:
@@ -220,6 +229,7 @@ class GamePool:
     def practice(self, network: PolicyNetwork, seeds: list[int],
                  past: list | None = None) -> list[Episode]:
         weights = network.state_dict()
+        self.counter.value = 0   # a new update: no games played yet
         return [episode for group in self._run(_practice, weights, past or [], seeds=seeds)
                 for episode in group]
 
@@ -231,6 +241,11 @@ class GamePool:
         wins = sum(w for w, _ in groups)
         margin = sum(m for _, m in groups)
         return wins / len(seeds), margin / len(seeds)
+
+    @property
+    def games_done(self) -> int:
+        """Practice games of the current update finished so far (all workers)."""
+        return self.counter.value
 
     def win_rate(self, network: PolicyNetwork, kind: str, seeds: list[int]) -> float:
         return self.test(network, kind, seeds)[0]

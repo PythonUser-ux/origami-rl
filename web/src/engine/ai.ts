@@ -2,18 +2,27 @@
 // Random and Greedy players (agents/) and a trained network's forward pass (policy.py).
 // The numbers must be EXACTLY the Python ones, or a trained AI would misread the game.
 
-import { Card, CHARACTER, deckContents, hasObjectives, POLAR, RICE_PAPER } from "./cards.ts";
+import {
+  Card, CHARACTER, CHARACTER_NAMES, deckContents, deckFamilies, FAMILY_KEYS, hasObjectives, POLAR, RICE_PAPER,
+  withoutObjectives,
+} from "./cards.ts";
 import { NUM_OBJECTIVES, OBJECTIVES } from "./objectives.ts";
 import {
   Action, MAX_PICK_INDEX, key, legalActions, objectivesMet, paymentRange, score,
 } from "./rules.ts";
 import {
-  CHARACTER_DECISION_KINDS, DECISION_KINDS, GameState, MAX_PLAYERS, OBJECTIVE_DECISION_KINDS, PAY,
+  CHARACTER_DECISION_KINDS, DECISION_KINDS, GameState, MAX_PLAYERS, MIN_PLAYERS, OBJECTIVE_DECISION_KINDS, PAY,
   PLACE, decider, gameOver,
 } from "./state.ts";
 import { PyRandom } from "./random.ts";
 
 const MAX_PAY_SHOWN = 20;
+
+/** The deck of the "general" layout (actions.py UNIVERSAL_VARIANT): every family, every
+ *  Character and the Objectives. A general AI's moves and inputs are laid out for this
+ *  deck whatever game it plays: the cards a game does not have are never there. */
+export const UNIVERSAL_VARIANT = "families:" + FAMILY_KEYS.map((k) => `${k}=1`).join(",")
+  + "+chars:" + CHARACTER_NAMES.join(",") + "+obj";
 
 export function cardTypes(variant: string): Card[] {
   const cards = deckContents(variant).map(([c]) => c);
@@ -82,9 +91,16 @@ export class Observer {
   readonly objectives: boolean;
   readonly kinds: string[];
   readonly size: number;
+  readonly numPlayers: number;   // the seats described (universal: all of them)
   private position = new Map<Card, number>();
+  private gameNumbers = new Map<string, number[]>();   // universal: per game, which game it is
 
-  constructor(variant: string, readonly numPlayers: number, readonly memory = false) {
+  /** universal: the general layout, the same for every game (`variant` and `numPlayers`
+   *  are then ignored): every card, MAX_PLAYERS seats (the empty ones are zeros) and, at
+   *  the end, what game this is. Exactly observation.py's Observer(universal=True). */
+  constructor(variant: string, numPlayers: number, readonly memory = false, readonly universal = false) {
+    if (universal) [variant, numPlayers] = [UNIVERSAL_VARIANT, MAX_PLAYERS];
+    this.numPlayers = numPlayers;
     this.cards = cardTypes(variant);
     this.cards.forEach((c, i) => this.position.set(c, i));
     this.characters = hasCharacters(variant);
@@ -95,7 +111,8 @@ export class Observer {
     this.size = k + others + 2 * k + 1 + k + 1 + (this.characters ? k : 0)
       + numPlayers * 2 * (1 + 2 * k) + numPlayers + 4
       + (this.objectives ? NUM_OBJECTIVES * (2 + numPlayers) : 0) + this.kinds.length + k + 7
-      + (memory ? others * k : 0);
+      + (memory ? others * k : 0)
+      + (universal ? (MAX_PLAYERS - MIN_PLAYERS + 1) + FAMILY_KEYS.length + CHARACTER_NAMES.length + 1 : 0);
   }
 
   private counts(cards: Card[]): number[] {
@@ -115,9 +132,12 @@ export class Observer {
     const mine = s.players[me];
     const others = Array.from({ length: np - 1 }, (_, i) => s.players[(me + i + 1) % np]);
     const ended = s.turnsLeft !== null;
+    const empty = this.numPlayers - np;   // seats nobody sits in (universal)
+    const k = this.cards.length;
+    const zeros = (n: number) => new Array(Math.max(0, n)).fill(0);
     const v: number[] = [];
     v.push(...this.counts(mine.hand));
-    v.push(...others.map((p) => p.hand.length));
+    v.push(...others.map((p) => p.hand.length), ...zeros(empty));
     v.push(...this.counts(s.drawLine), ...this.counts(s.discard), s.deck.length);
     v.push(...this.counts(s.pool), s.rice);
     if (this.characters) v.push(...this.counts(s.characters));
@@ -126,13 +146,15 @@ export class Observer {
         v.push(col.length, ...this.oneHot(col.length ? col[col.length - 1] : null), ...this.counts(col));
       }
     }
-    v.push(...[mine, ...others].map((p) => score(p, s)));
+    v.push(...zeros(empty * 2 * (1 + 2 * k)));
+    v.push(...[mine, ...others].map((p) => score(p, s)), ...zeros(empty));
     v.push(Math.min(s.deckRunouts, 2), ended ? 1 : 0, ended ? s.turnsLeft! : 0, s.startingPlayer === me ? 1 : 0);
     if (this.objectives) {   // on the table, met by me now, taken by each player
       const meeting = new Set(objectivesMet(s, me));
       for (let i = 0; i < NUM_OBJECTIVES; i++) v.push(s.objectives.includes(i) ? 1 : 0);
       for (let i = 0; i < NUM_OBJECTIVES; i++) v.push(meeting.has(i) ? 1 : 0);
       for (const p of [mine, ...others]) for (let i = 0; i < NUM_OBJECTIVES; i++) v.push(p.objective === i ? 1 : 0);
+      v.push(...zeros(empty * NUM_OBJECTIVES));
     }
     const d = s.pending.length && !gameOver(s) && decider(s) === me ? s.pending[s.pending.length - 1] : null;
     v.push(...this.kinds.map((kind) => (d && d.kind === kind ? 1 : 0)));
@@ -149,8 +171,27 @@ export class Observer {
         const seat = (me + k) % np;
         v.push(...this.counts(s.known ? s.known[me][seat] : []));
       }
+      v.push(...zeros(empty * k));
     }
+    if (this.universal) v.push(...this.game(s.variant, np));
     return v;
+  }
+
+  /** Universal: the numbers saying which game this is (observation.py _game). */
+  private game(variant: string, players: number): number[] {
+    const id = `${variant}|${players}`;
+    if (!this.gameNumbers.has(id)) {
+      const copies = deckFamilies(variant);
+      const base = withoutObjectives(variant);
+      const chars = new Set(base.includes("+chars:") ? base.split("+chars:")[1].split(",") : []);
+      const out: number[] = [];
+      for (let n = MIN_PLAYERS; n <= MAX_PLAYERS; n++) out.push(players === n ? 1 : 0);
+      for (const key of FAMILY_KEYS) out.push(copies[key] || (key in copies ? 1 : 0));
+      for (const name of CHARACTER_NAMES) out.push(chars.has(name) ? 1 : 0);
+      out.push(hasObjectives(variant) ? 1 : 0);
+      this.gameNumbers.set(id, out);
+    }
+    return this.gameNumbers.get(id)!;
   }
 }
 
@@ -256,17 +297,20 @@ export function forward(layers: Layer[], observation: number[]): Float64Array {
   return x;
 }
 
-/** A saved AI playing its favourite move (load_agent: explore=False). */
+/** A saved AI playing its favourite move (load_agent: explore=False). A general AI brings
+ *  its own menu (`own`, the UNIVERSAL_VARIANT one): it chooses on that menu, and the move
+ *  is then given back as a number of the table's menu. */
 export class NetworkPlayer implements Player {
-  constructor(private layers: Layer[], private observer: Observer) {}
+  constructor(private layers: Layer[], private observer: Observer, private own: ActionTable | null = null) {}
   get memory(): boolean {
     return this.observer.memory;
   }
-  act(s: GameState, seat: number, legal: number[]): number {
+  act(s: GameState, seat: number, legal: number[], table?: ActionTable): number {
     const scores = forward(this.layers, this.observer.observe(s, seat));
-    let best = legal[0];
-    for (const i of legal) if (scores[i] > scores[best]) best = i;
-    return best;
+    const options = this.own ? this.own.legal(s) : legal;
+    let best = options[0];
+    for (const i of options) if (scores[i] > scores[best]) best = i;
+    return this.own ? table!.encode(this.own.decode(best)) : best;
   }
 }
 

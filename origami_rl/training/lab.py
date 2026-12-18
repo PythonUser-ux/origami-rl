@@ -125,6 +125,36 @@ def pool_of(conditions) -> list[tuple[str, int]]:
     return [(c.variant, c.players) for c in every]
 
 
+def typical_mean(values: list[float]) -> float:
+    """The average without the outliers (Tukey's rule): sort the values, take the middle
+    half (from the 1st quarter mark Q1 to the 3rd, Q3; its width is IQR = Q3 - Q1), and
+    drop whatever lies more than 1.5 x IQR beyond it. E.g. 10, 11, 10, 12, 95 s: the 95
+    (the computer was busy with something else) is dropped -> 10.75 s, not 27.6 s."""
+    if len(values) < 4:   # too few to tell what is unusual
+        return sum(values) / len(values)
+    ordered = sorted(values)
+    q1, q3 = ordered[len(ordered) // 4], ordered[(3 * len(ordered)) // 4]
+    low, high = q1 - 1.5 * (q3 - q1), q3 + 1.5 * (q3 - q1)
+    kept = [v for v in ordered if low <= v <= high]
+    return sum(kept) / len(kept)
+
+
+def time_left(run) -> float | None:
+    """Seconds until the training ends (a guess), or None before the first update ends:
+    the typical update x the updates left + the typical test x the tests left. (Tests
+    are counted apart: they come only every few updates, so in a plain average of the
+    updates they would look like outliers and be dropped, or blur it.)"""
+    if not run.update_seconds:
+        return None
+    s = run.settings
+    still = range(run.update + 1, run.target + 1)
+    tests = sum(u % s.eval_every == 0 or u == run.target for u in still)
+    left = typical_mean(run.update_seconds) * len(still)
+    if run.test_seconds:
+        left += typical_mean(run.test_seconds) * tests
+    return left
+
+
 def is_universal(meta: dict | None) -> bool:
     """Is this saved AI a general one (any conditions)?"""
     return bool(meta and meta.get("universal"))
@@ -263,6 +293,13 @@ class TrainingRun:
         self.status = "waiting"
         self.started = 0.0
         self.ended = 0.0           # when it finished (0: not yet)
+        # For the Lab's "time left": when this session's updates began, when the last one
+        # finished (its test included), and whether a test is being played right now
+        self.updates_began = 0.0
+        self.last_update_done = 0.0
+        self.testing = False
+        self.update_seconds: list[float] = []  # each finished update: its games + learning
+        self.test_seconds: list[float] = []    # each test played after an update
         self.meta: dict | None = None
         self.network: PolicyNetwork | None = None  # the network being trained
         self._stop = threading.Event()
@@ -422,9 +459,11 @@ class TrainingRun:
         s = self.settings
         if self.resume is None:
             self._test(network)  # update 0: how good is it before learning anything?
+        self.updates_began = time.time()
         for update in range(self.start_update + 1, self.target + 1):
             if self._stop.is_set():
                 break
+            began = time.time()
             seeds = [game_seed(s.seed, update, i) for i in range(s.games_per_update)]
             if s.past_versions and (update - self.start_update - 1) % PAST_EVERY == 0:
                 self.past = (self.past + [{k: v.clone() for k, v in
@@ -450,16 +489,24 @@ class TrainingRun:
             self.update = update
             self.curve.append((update, won))
             self.curve_margin.append((update, margin))
+            played = time.time()
             if update % s.eval_every == 0 or update == self.target:
                 self._test(network)
+                self.test_seconds.append(time.time() - played)
+            self.update_seconds.append(played - began)
+            self.last_update_done = time.time()   # this update is over (test included)
 
     def _test(self, network: PolicyNetwork) -> None:
         """Test the network's best play (no exploring) against both baselines; keep the
         network if it is the best version so far."""
         seeds = list(range(TEST_SEED, TEST_SEED + self.settings.eval_games))  # same games
-        both = {kind: self.games.test(network, kind, seeds,                # every time
-                                     self.start_weights if kind == START else None)
-                for kind in self.settings.tests}
+        self.testing = True
+        try:
+            both = {kind: self.games.test(network, kind, seeds,                # every time
+                                         self.start_weights if kind == START else None)
+                    for kind in self.settings.tests}
+        finally:
+            self.testing = False
         result = {kind: rate for kind, (rate, _) in both.items()}
         margins = {kind: margin for kind, (_, margin) in both.items()}
         self.margins.append((self.update, margins))
@@ -467,6 +514,8 @@ class TrainingRun:
         if better_than(result, self.best):
             self.best, self.best_update, self.best_margins = result, self.update, margins
             self._save(network)
+        else:   # the curve and tests on disk after every test, to follow a run (or
+            self._save(None)   # lose at most one test's worth if the game closes)
 
     # --- saving -------------------------------------------------------------------------
 
@@ -508,7 +557,23 @@ class TrainingRun:
             meta.update(name=on_disk["name"], evaluations=on_disk.get("evaluations", []))
         if network is not None:
             torch.save(network.state_dict(), self.folder / f"{meta['id']}.pt")
-        path.write_text(json.dumps(meta, indent=1))
+        _write_whole(path, json.dumps(meta, indent=1))
+
+
+def _write_whole(path: Path, text: str) -> None:
+    """Write a file in one go (a new file, then swapped in), so the Lab, reading the saved
+    AIs many times a second, never reads half a file. Windows refuses the swap while
+    the file is being read: then try again a moment later."""
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(text)
+    for attempt in range(20):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            time.sleep(0.05)
+    path.write_text(text)   # (still refused: write it in place, as before)
+    temp.unlink(missing_ok=True)
 
 
 # --- The catalogue of saved AIs ---------------------------------------------------------

@@ -502,15 +502,20 @@ def legal_actions(state: GameState) -> list[Action]:
     return actions or [Pass()]  # safety net: there is always something to do
 
 
+COPYING = ("pappagallo", "unicorno")   # the effects that use another card's effect
+
+
 def _copy_options(state: GameState, who: int, d: Decision) -> list[Card]:
     """COPY: Pappagallo copies any visible Instant effect (tops of every collection and
-    the Draw Line, p.5); Unicorno only your own visible ones."""
+    the Draw Line, p.5); Unicorno only your own visible ones. A copied effect is never
+    itself a copying one (Pappagallo, Unicorno): else Pappagallo -> Unicorno ->
+    Pappagallo -> ... could go on forever (RULES.md §13)."""
     if d.rule == "own":
         cards = [c for _, c in tops(state.players[who])]
     else:
         cards = [c for p in state.players for _, c in tops(p)] + list(state.draw_line)
     return [c for c in distinct(cards)
-            if c.effect_type == EffectType.INSTANT and c.effect != d.card.effect]
+            if c.effect_type == EffectType.INSTANT and c.effect not in COPYING]
 
 
 def _pick_options(state: GameState, who: int, d: Decision) -> list[Pick]:
@@ -704,6 +709,12 @@ def apply_action(state: GameState, action: Action) -> None:
 
 
 def _apply_action(state: GameState, action: Action) -> None:
+    _resolve(state, action)
+    if not state.pending or state.pending[-1].kind == MAIN:
+        state.cause = None   # nothing being resolved any more
+
+
+def _resolve(state: GameState, action: Action) -> None:
     if action not in legal_actions(state):
         raise ValueError(f"illegal action: {action}")
 
@@ -1013,6 +1024,7 @@ def _use_special(state: GameState, who: int, source: int) -> None:
     """Special Actions. Steps are pushed in reverse order (the last pushed runs first)."""
     player = state.players[who]
     top = player.collections[source][-1]
+    state.cause = (who, top.name)    # what follows is this card's doing
     e = top.effect
     push = state.pending.append
     if e == "razza":         # play 1 Sea origami, THEN draw 1 card from the deck
@@ -1064,6 +1076,7 @@ CONFIRM_FIRST = {
 def _instant_effect(state: GameState, who: int, card: Card, paid: list[Card],
                     col: int) -> None:
     """Right after an Instant card is placed: ask first, or start the effect directly."""
+    state.cause = (who, card.name)   # what follows is this card's doing
     if card.effect in CONFIRM_FIRST:
         if card.effect == "pterodattilo" and len(state.players[who].hand) < 4:
             return  # its condition is not met: nothing to use
@@ -1259,6 +1272,7 @@ def _ninja(state: GameState) -> int:
 def _put_character(state: GameState, who: int, card: Card) -> None:
     """§11: a Character goes to the middle of the table and its other version, if it
     is there, is discarded. Then you may play 1 origami of the Draw Line for free."""
+    state.cause = (who, card.name)
     state.in_play = None
     state.in_play_paid = []
     other = other_version(card)

@@ -8,7 +8,7 @@ import random
 from dataclasses import dataclass, field
 
 from origami_rl.engine.cards import (
-    POLAR, RICE_DECK_SIZE, RICE_PAPER, Card, build_deck, chosen_objectives, has_objectives,
+    POLAR, RICE_DECK_SIZE, RICE_PAPER, Card, build_deck, chosen_objectives, has_objectives, objectives_count,
 )
 from origami_rl.engine.objectives import NUM_OBJECTIVES
 
@@ -119,6 +119,9 @@ class GameState:
     pool: list = field(default_factory=list)   # cards set aside by an effect (Gazza, Volpe)
     gives: list = field(default_factory=list)  # (from, to, card) passes waiting (Zebra)
     picked: tuple | None = None  # (owner, collection, index) chosen by Piranha
+    # (seat, card name) whose effect the questions now come from (only for the screens:
+    # "because of X's Zebra"); None while nothing is being resolved. No effect on play.
+    cause: tuple | None = None
     placed_this_turn: set = field(default_factory=set)  # (player, collection) tops new this turn
     specials_used: set = field(default_factory=set)     # (player, collection) used this turn
     characters: list = field(default_factory=list)  # Characters in the middle of the table
@@ -194,13 +197,14 @@ def new_game(seed: int, variant: str = "razza_only", num_players: int = NUM_PLAY
     # 4. Turn over the Draw Line.
     draw_line = [deck.pop() for _ in range(DRAW_LINE_SIZE)]
 
-    # 5. Objectives expansion: (players + 1) Objectives at random, face up. Done last, so
-    # a game without it deals exactly the same cards as before.
+    # 5. Objectives expansion: Objectives at random, face up: as many as the deck name says
+    # ("+obj2"), else players + 1. Done last, so a game without it deals exactly the same
+    # cards as before.
     objectives = []
     if has_objectives(variant):
         objectives = chosen_objectives(variant) or list(range(NUM_OBJECTIVES))
         rng.shuffle(objectives)
-        objectives = sorted(objectives[:num_players + 1])
+        objectives = sorted(objectives[:objectives_count(variant) or num_players + 1])
 
     return GameState(
         rng=rng,

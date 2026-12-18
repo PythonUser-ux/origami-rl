@@ -331,11 +331,15 @@ export function legalActions(s: GameState): Action[] {
   return actions.length ? actions : [PASS];
 }
 
+// The effects that use another card's effect: never copied themselves (else Pappagallo ->
+// Unicorno -> Pappagallo -> ... forever; rules.py COPYING).
+const COPYING = ["pappagallo", "unicorno"];
+
 function copyOptions(s: GameState, who: number, d: Decision): Card[] {
   let list: Card[];
   if (d.rule === "own") list = tops(s.players[who]).map(([, c]) => c);
   else list = s.players.flatMap((p) => tops(p).map(([, c]) => c)).concat(s.drawLine);
-  return distinct(list).filter((c) => c.effectType === "instant" && c.effect !== d.card!.effect);
+  return distinct(list).filter((c) => c.effectType === "instant" && !COPYING.includes(c.effect));
 }
 
 function pickOptions(s: GameState, who: number, d: Decision): Action[] {
@@ -510,6 +514,12 @@ export function applyAction(s: GameState, action: Action): void {
 }
 
 function applyActionInner(s: GameState, a: Action): void {
+  resolve(s, a);
+  const top = s.pending[s.pending.length - 1];
+  if (!top || top.kind === MAIN) s.cause = null;   // nothing being resolved any more
+}
+
+function resolve(s: GameState, a: Action): void {
   const k = key(a);
   if (!legalActions(s).some((x) => key(x) === k)) throw new Error(`illegal action: ${k}`);
   const who = decider(s);
@@ -696,7 +706,7 @@ function removeLast(cards: Card[], c: Card): void {
   if (i >= 0) cards.splice(i, 1);
 }
 
-function drawBudget(s: GameState, who: number): number {
+export function drawBudget(s: GameState, who: number): number {
   let budget = DRAW_LIMIT_FOLDS;
   if (visible(s.players[who], "mesosauro")) {
     budget = Math.max(budget, 3 + ownHandModifiers(s.players[who]) + ninja(s));
@@ -776,6 +786,7 @@ function pushForEveryone(s: GameState, who: number, make: (seat: number) => Deci
 function useSpecial(s: GameState, who: number, source: number): void {
   const p = s.players[who];
   const top = p.collections[source][p.collections[source].length - 1];
+  s.cause = [who, top.name];   // what follows is this card's doing
   const push = (d: Decision) => s.pending.push(d);
   switch (top.effect) {
     case "razza":
@@ -823,6 +834,7 @@ const CONFIRM_FIRST = new Set(["gatto", "cane", "gufo", "colomba", "gazza", "ghe
   "volpe_a_nove_code", "unicorno", "drago", "oni", "lepre_artica", "foca", "pinguino", "renna"]);
 
 function instantEffect(s: GameState, who: number, c: Card, paid: Card[], col: number): void {
+  s.cause = [who, c.name];   // what follows is this card's doing
   if (CONFIRM_FIRST.has(c.effect)) {
     if (c.effect === "pterodattilo" && s.players[who].hand.length < 4) return;
     s.pending.push(decision(USE_EFFECT, { player: who, card: c, cards: [...paid], count: col }));
@@ -998,6 +1010,7 @@ function ninja(s: GameState): number {
 }
 
 function putCharacter(s: GameState, who: number, c: Card): void {
+  s.cause = [who, c.name];
   s.inPlay = null;
   s.inPlayPaid = [];
   const other = otherVersion(c);

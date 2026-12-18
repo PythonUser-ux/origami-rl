@@ -22,7 +22,9 @@ import torch
 from origami_rl.agents.policy import layer_kind
 from origami_rl.engine.rules import apply_action, legal_actions, start_tracking
 from origami_rl.engine.state import new_game
-from origami_rl.training.lab import architecture, list_models, load_agent, remembers
+from origami_rl.training.lab import (
+    architecture, is_universal, list_models, load_agent, remembers, trained_on,
+)
 
 
 def export(meta: dict, out: Path) -> dict:
@@ -49,13 +51,18 @@ def export(meta: dict, out: Path) -> dict:
             "players": meta["players"], "characters": list(meta.get("characters", [])),
             "memory": remembers(meta), "obs_size": meta["obs_size"],
             "n_actions": meta["n_actions"], "layers": layers,
-            "best": meta.get("best"), "updates": meta.get("updates_done", 0)}
+            "best": meta.get("best"), "updates": meta.get("updates_done", 0),
+            # a general AI: it reads every game (UNIVERSAL_VARIANT layout), but is offered
+            # only for the conditions it trained on: [[deck name, players], ...]
+            "universal": is_universal(meta),
+            "pool": [list(c) for c in trained_on(meta)] if is_universal(meta) else []}
 
 
 def check_vectors(meta: dict, count: int = 3) -> list:
     """A few real observations and PyTorch's scores for them."""
     agent = load_agent(meta)
-    state = new_game(7, meta["variant"], meta["players"])
+    variant, players = trained_on(meta)[0]   # (a general AI: one of the games it learned)
+    state = new_game(7, variant, players)
     start_tracking(state)
     rng = random.Random(3)
     out = []

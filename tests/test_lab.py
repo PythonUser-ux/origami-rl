@@ -475,3 +475,29 @@ def test_stop_throws_away_the_update_going_on_and_ends_at_once(tmp_path):
     assert done == run.update and [u for u, _ in meta["curve"]] == list(range(1, done + 1))
     last = torch.load(tmp_path / f"{meta['id']}.last.pt")
     assert set(last) >= {"network", "optimizer"}
+
+
+def test_a_scheduled_training_starts_by_itself_at_its_time():
+    import datetime
+    import pygame
+    from origami_rl.gui_lab import LabScreen
+    from origami_rl.gui_setup import Settings
+    pygame.init()
+    lab = LabScreen(pygame.Surface((1440, 900)), Settings(), lambda: None)
+    started = []
+    lab._train_or_stop = lambda: started.append("new")
+    lab._schedule("new")
+    assert lab.schedule_at > datetime.datetime.now()      # the chosen time is still ahead
+    lab._check_schedule()
+    assert not started                                     # ...so nothing yet
+    lab.schedule_at = datetime.datetime.now() - datetime.timedelta(seconds=1)
+    lab._check_schedule()
+    assert started == ["new"] and lab.schedule_at is None  # its time came: started, once
+    # a series, and one general AI for all, can be scheduled too
+    lab._start_series = lambda: started.append("series")
+    lab._start_mixed = lambda: started.append("mixed")
+    for kind in ("series", "mixed"):
+        lab._schedule(kind)
+        lab.schedule_at = datetime.datetime.now() - datetime.timedelta(seconds=1)
+        lab._check_schedule()
+    assert started == ["new", "series", "mixed"]

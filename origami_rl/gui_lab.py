@@ -12,8 +12,10 @@ reacts to clicks. Training and testing run in the background, so the window
 keeps responding (and you may go back and play while an AI trains).
 """
 
+import datetime
+import functools
 import threading
-from dataclasses import replace
+from dataclasses import fields, replace
 
 import time
 
@@ -26,12 +28,12 @@ from origami_rl.gui_setup import SetupScreen, draw_refresh_icon, draw_window_ico
 from origami_rl.agents.policy import count_weights, layer_kind, layer_value, normalize
 from origami_rl.gui_network import NetworkBuilder
 from origami_rl.env.origami_env import OrigamiEnv
-from origami_rl.i18n import t
+from origami_rl.i18n import get_language, set_language, t
 from origami_rl.training.lab import (
     TrainingSeries, count_series, series_conditions, series_settings, trained_conditions,
     architecture, remembers,
     BASELINES, MAX_NAME, MAX_TEST_AIS, SPECIALISTS, START, Mixed, Settings as TrainSettings,
-    TrainingRun, pool_ais, pool_of,
+    TrainingRun, pool_ais, pool_of, time_left, trained_on,
     clone_model, delete_model, evaluate_model, find_model, is_universal, matching_models,
     rename_model,
 )
@@ -60,9 +62,9 @@ DANGER = (150, 50, 50)
 # The values each setting can take (clicking - / + moves along the list).
 CHOICES = {
     "updates": list(range(50, 1050, 50)),      # 50, 100 ... 1000
-    "games_per_update": [4, 8, 16, 32, 64, 128],
+    "games_per_update": [4, 8, 16, 32, 64, 128, 256, 512],
     "learning_rate": [round(0.001 * i, 3) for i in range(1, 31)],   # 0.001, 0.002 ... 0.03
-    "margin_bonus": [0.0, 0.005, 0.01, 0.02, 0.05],
+    "margin_bonus": [round(0.01 * i, 2) for i in range(11)],   # 0, 0.01, 0.02 ... 0.10
     "practice": ["random", "greedy", "self"],
     "eval_every": list(range(5, 105, 5)),      # 5, 10 ... 100 updates
     "eval_games": list(range(20, 420, 20)),    # 20, 40 ... 400 games
@@ -83,13 +85,26 @@ ROWS = [("updates", "lab_updates"), ("games_per_update", "lab_games"),
         ("practice", "lab_practice"), ("eval_every", "lab_eval_every"),
         ("eval_games", "lab_eval_games"), ("seed", "lab_seed"), ("network", "lab_network"),
         ("memory", "lab_memory")]
-ROW_STEP = 44  # pixels between two settings rows
+ROW_STEP = 48  # pixels between two settings rows
 SERIES_LIMITS = {"series_n": (1, 9), "series_k": (1, 3), "series_m": (0, 10), "series_z": (2, 6),
                  "series_z_to": (2, 6),
                  "series_skip_f": (0, 95), "series_skip_c": (0, 95), "series_skip": (0, 95)}
 SERIES_STEP = {"series_skip_f": 5, "series_skip_c": 5, "series_skip": 5}  # 0, 5 ... 95 %
 RETEST_CHOICES = (20, 50, 100, 200, 500, 1000)  # games against each opponent
-CHART = pygame.Rect(600, 96, 800, 380)  # the plot area (axes labels go around it)
+CHART = pygame.Rect(600, 41, 765, 405)  # the plot area (axes labels go around it)
+# ...and its panel: from the top (the corner buttons are in the strip on its right), the
+# title close to its top, room under the plot for the readout lines
+CHART_PANEL = pygame.Rect(CHART.x - 45, 24, CHART.w + 70, 515)
+CORNER_X = CHART_PANEL.right + 9   # the Back, window and Refresh buttons: one column
+
+
+def set_lab_width(width: int) -> None:
+    """A wider window: the Lab's canvas is `width` wide (1440 or more) and the extra
+    room goes to the chart and the list of AIs under it (the left panel keeps its size)."""
+    global CORNER_X
+    CHART.w = 765 + max(0, width - 1440)
+    CHART_PANEL.w = CHART.w + 70
+    CORNER_X = CHART_PANEL.right + 9
 
 
 def wrap_text(text: str, font, width: int) -> list[str]:
@@ -187,6 +202,28 @@ def practice_label(value: str) -> str:
     return t(f"opponent_{value}")
 
 
+def _in_english(method):
+    """The Lab is always in English, whatever the game's language: its screen (and
+    the texts its clicks and keys make) switch to English, then back."""
+    @functools.wraps(method)
+    def in_english(self, *args, **kwargs):
+        current = get_language()
+        set_language("en")
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            set_language(current)
+    return in_english
+
+
+def draw_clock_icon(surface, center) -> None:
+    """A clock (the button that schedules a training for later)."""
+    cx, cy = center
+    pygame.draw.circle(surface, TEXT, (cx, cy), 13, 2)
+    pygame.draw.line(surface, TEXT, (cx, cy), (cx, cy - 8), 2)
+    pygame.draw.line(surface, TEXT, (cx, cy), (cx + 6, cy + 3), 2)
+
+
 def opponent_label(kind: str) -> str:
     """The name of a test or practice opponent, for texts and the legend."""
     return practice_label(kind)
@@ -217,6 +254,33 @@ def nice_limit(value: float) -> float:
     return value
 
 
+def settings_of(meta: dict, current: TrainSettings) -> TrainSettings:
+    """The settings of a saved AI's last training ("Updates" stays yours: for Continue it
+    means how many MORE)."""
+    names = {f.name for f in fields(TrainSettings)} - {"updates"}
+    old = {k: v for k, v in meta["settings"].items() if k in names}
+    old["tests"] = tuple(old.get("tests", BASELINES))
+    old["network"], old["memory"] = architecture(meta), remembers(meta)
+    return replace(current, **old)
+
+
+def draw_copy_icon(surface, center, color=TEXT) -> None:
+    """The usual "copy" sign: two overlapping sheets."""
+    cx, cy = center
+    pygame.draw.rect(surface, color, (cx - 3, cy - 8, 11, 13), width=2, border_radius=2)
+    front = pygame.Rect(cx - 8, cy - 4, 11, 13)
+    pygame.draw.rect(surface, surface.get_at(center), front)   # hides the back sheet's corner
+    pygame.draw.rect(surface, color, front, width=2, border_radius=2)
+
+
+def draw_back_icon(surface, center, color=TEXT) -> None:
+    """An arrow pointing left."""
+    cx, cy = center
+    pygame.draw.line(surface, color, (cx - 7, cy), (cx + 7, cy), 2)
+    pygame.draw.line(surface, color, (cx - 7, cy), (cx - 2, cy - 5), 2)
+    pygame.draw.line(surface, color, (cx - 7, cy), (cx - 2, cy + 5), 2)
+
+
 def duration(seconds: float) -> str:
     seconds = int(seconds)
     return f"{seconds // 60}m{seconds % 60:02d}s" if seconds >= 60 else f"{seconds}s"
@@ -224,6 +288,9 @@ def duration(seconds: float) -> str:
 
 CHOSEN_GREEN = (46, 140, 70)    # an on/off choice that is on (as on the start screen)
 LEFT_OUT_RED = (150, 50, 45)    # ...or off
+
+MODELS_SHOWN = 6   # saved AIs in sight at once; the mouse wheel shows the others
+
 
 class LabScreen:
     """Draws the Lab and reacts to clicks. back() returns to the start screen."""
@@ -243,6 +310,16 @@ class LabScreen:
         self.train = TrainSettings()     # the hyperparameters being edited
         self.run: TrainingRun | None = None
         self.shown: dict | None = None   # a saved AI whose curve is shown (None = the run)
+        self.hover_info = ""            # the hovered test's training session, under the chart
+        # A training that starts later by itself (the clock next to Train): when, and what
+        # ("new" = Train, "continue" = continue the AI in schedule_ai). Kept while the Lab
+        # (the program) stays open.
+        self.schedule_panel = False
+        self.schedule_at: datetime.datetime | None = None
+        self.schedule_kind = "new"
+        self.schedule_ai: dict | None = None
+        soon = datetime.datetime.now() + datetime.timedelta(hours=1)
+        self.schedule_hour, self.schedule_minute = soon.hour, 0   # proposed: the next hour
         self.testing: set[str] = set()   # ids of saved AIs being re-tested
         self.confirm_delete: str | None = None
         self.choosing_tests = False        # the "Test against" checklist is open
@@ -288,6 +365,9 @@ class LabScreen:
         self.heading = pygame.font.SysFont("arial", 22, bold=True)
         self.title = pygame.font.SysFont("arial", 34, bold=True)
         self._models = (None, 0, [])
+        # Your own settings, while those of a saved AI are shown for Continue (None: none)
+        self._own_tests: TrainSettings | None = None
+        self._gray_after: list = []   # (first button, rect) of rows to gray out
 
     # --- helpers --------------------------------------------------------------------------
 
@@ -302,6 +382,7 @@ class LabScreen:
         self.surface.blit(img, img.get_rect(center=rect.center))
         self.buttons.append((rect, on_click))
 
+    @_in_english
     def click(self, pos) -> None:
         if self.editing_conditions:
             self.conditions_page.click(pos)
@@ -320,6 +401,7 @@ class LabScreen:
     def _find_button(self, pos):
         return next((c for r, c in reversed(self.buttons) if r.collidepoint(pos)), None)
 
+    @_in_english
     def key(self, event) -> bool:
         """Typing a name. True if the event was used (so Esc, L, M... do nothing else)."""
         if (self.editing_conditions and event.type == pygame.KEYDOWN
@@ -399,6 +481,7 @@ class LabScreen:
         if self.run is not None and self.run.active:
             self.run.stop()
             return
+        self._restore_own_tests()   # a NEW AI: your tests, not those of the AI shown
         self.run = TrainingRun(self.game_settings.conditions(), self._tests_for(general=False))
         self.series = None
         self.shown = self.test_view = None
@@ -431,7 +514,7 @@ class LabScreen:
     def _draw_learning_panel(self, hover) -> None:
         """Over the chart: the knobs of the learning rule, each with what it does, and
         a short guide to using them."""
-        box = self._overlay(extra=300)
+        box = self._overlay(extra=336)   # down to the bottom: over the saved AIs too
         self.buttons.append((box, lambda: None))   # clicks on it never reach what is under it
         x, y = box.x + 30, box.y + 18
         self.text(t("lab_learning"), (x, y), self.heading)
@@ -440,10 +523,11 @@ class LabScreen:
         y += 62
         for name in LEARNING_ROWS:
             self.text(t("lab_" + name), (x, y + 2), self.font)
-            self.button("-", (x + 200, y, 34, 26), lambda n=name: self._step(n, -1), hover)
+            less, more = ("-", "+") if name == "entropy_bonus" else ("<", ">")  # number or not
+            self.button(less, (x + 200, y, 34, 26), lambda n=name: self._step(n, -1), hover)
             img = self.small.render(self._learning_value(name), True, TEXT)
             self.surface.blit(img, img.get_rect(center=(x + 290, y + 13)))
-            self.button("+", (x + 346, y, 34, 26), lambda n=name: self._step(n, 1), hover)
+            self.button(more, (x + 346, y, 34, 26), lambda n=name: self._step(n, 1), hover)
             lines = wrap_text(t("lab_" + name + "_help"), self.small, box.right - 30 - (x + 400))
             for j, line in enumerate(lines):
                 self.text(line, (x + 400, y + 2 + j * 18), self.small, TEXT_2)
@@ -560,9 +644,12 @@ class LabScreen:
             return
         self.series_panel, self.series = False, None
         resume = self.shown if is_universal(self.shown) else None
+        if resume is None:
+            self._restore_own_tests()
         self.run = TrainingRun(Mixed(tuple(pool)), self._tests_for(mixed=pool),
                                resume=resume)
         self.shown = self.test_view = None
+        self._own_tests = None
         self.run.start()
 
     def _start_series(self) -> None:
@@ -570,6 +657,7 @@ class LabScreen:
         if not found or self._busy():
             return
         self.series_panel = False
+        self._restore_own_tests()   # new AIs: your tests, not those of the AI shown
         self.series = TrainingSeries(found, self.train)
         self.run = None
         self.shown = self.test_view = None
@@ -620,15 +708,21 @@ class LabScreen:
         mixed = len(self._mixed_pool())
         self._draw_pools(x, y + 352, hover)
         gy = y + 248                       # under the counts (6 lines at most)
-        self.button(t("lab_cancel"), (rx, gy, 130, 36),
+        self.button(t("lab_cancel"), (rx, gy, 110, 36),
                     lambda: setattr(self, "series_panel", False), hover)
-        self.button(t("lab_series_start"), (rx + 140, gy, 160, 36), self._start_series,
+        self.button(t("lab_series_start"), (rx + 118, gy, 150, 36), self._start_series,
                     hover, color=BUTTON_ON)
+        clock = pygame.Rect(rx + 276, gy, 44, 36)   # ...or later: the schedule panel
+        self.button("", clock, self._open_schedule, hover)
+        draw_clock_icon(self.surface, clock.center)
         # ...or ONE general AI for all of them (or continue the general AI shown)
         label = (t("lab_mixed_continue", name=self._fit(self.shown["name"], 90), n=f"{mixed:,}")
                  if is_universal(self.shown) else t("lab_mixed_new", n=f"{mixed:,}"))
-        self.button(self._fit(label, 290), (box.right - 330, y - 4, 300, 34),
+        self.button(self._fit(label, 240), (box.right - 330, y - 4, 250, 34),
                     self._start_mixed, hover, color=BUTTON_ON)
+        clock = pygame.Rect(box.right - 74, y - 4, 44, 34)   # ...or later
+        self.button("", clock, self._open_schedule, hover)
+        draw_clock_icon(self.surface, clock.center)
 
     def _continue(self):
         """More updates for the AI being shown (the "Updates" setting = how many more)."""
@@ -639,16 +733,48 @@ class LabScreen:
                                self._tests_for(general=is_universal(self.shown)),
                                resume=self.shown)
         self.shown = self.test_view = None
+        self._own_tests = None   # the tests shown now are the ones it trains with
         self.run.start()
 
     def _show(self, meta):
         self.shown = None if self.shown and self.shown["id"] == meta["id"] else meta
         self.test_view = None
         self.x_range = None   # another AI: another number of updates
-        if self.shown is not None:   # Continue: its own tests, unless they are changed now
-            old = meta["settings"]
-            self.train = replace(self.train, tests=tuple(old.get("tests", BASELINES)),
-                                 eval_games=old.get("eval_games", self.train.eval_games))
+        if self.shown is not None:   # the settings of its last training (for Continue)
+            if self._own_tests is None:   # ...yours come back when it is no longer shown
+                self._own_tests = self.train
+            self.train = settings_of(meta, self.train)
+        else:
+            self._restore_own_tests()
+
+    def _showing_training(self) -> bool:
+        """Is the chart on the training going on, with its conditions on the left?"""
+        run = self.run
+        return (self.shown is None and self.test_view is None
+                and getattr(run.conditions, "variant", None) in (None, self.game_settings.deck())
+                and getattr(run.conditions, "players", self.game_settings.players)
+                == self.game_settings.players)
+
+    def _show_training(self) -> None:
+        """Show the AI being trained: its curve, and on the left its conditions and its
+        settings (as Show does for a saved AI)."""
+        run = self.run
+        if run is None:
+            return
+        self.shown = self.test_view = None
+        self.x_range = None
+        self._restore_own_tests()
+        self.train = run.settings
+        conditions = run.conditions        # (a general AI's mix of games: nothing to set)
+        if hasattr(conditions, "variant"):
+            self.game_settings.load_conditions(conditions.variant, conditions.players,
+                                               conditions.characters)
+
+    def _restore_own_tests(self) -> None:
+        """Your settings again, in place of those of the saved AI that was shown."""
+        if self._own_tests is not None:
+            self.train = self._own_tests
+            self._own_tests = None
 
     def _clone(self, meta):
         """A copy of this AI under a new name, to continue it another way."""
@@ -698,6 +824,7 @@ class LabScreen:
             self.test_panel = None
         if self.shown and self.shown["id"] == meta["id"]:
             self.shown = None
+            self._restore_own_tests()
         if self.test_view == meta["id"]:
             self.test_view = None
         self._forget_models()
@@ -720,8 +847,11 @@ class LabScreen:
         self.conditions_page.editing = None
         self.shown = None if self.shown is None or not self.game_settings.conditions().matches(
             self.shown) else self.shown
+        if self.shown is None:
+            self._restore_own_tests()
         self._forget_models()
 
+    @_in_english
     def draw(self, hover):
         self.buttons = []
         if self.editing_conditions:  # the conditions page takes the whole window
@@ -733,7 +863,6 @@ class LabScreen:
         if self.series is not None and self.series.run is not None:
             self.run = self.series.run       # the chart follows the training going on
         self.surface.fill(SURFACE)
-        self.text(t("lab_title"), (40, 24), self.title)
         self._draw_left(hover)
         self._draw_chart(hover)
         if self.series_panel:
@@ -743,46 +872,58 @@ class LabScreen:
         elif self.test_panel is not None:
             self._draw_test_panel(hover)
         self._draw_models(hover)
+        self._check_schedule()
+        if self.schedule_panel and not self._busy():   # over the Train button
+            self._draw_schedule_panel(hover)
         if self.learning_panel:   # tall: over the saved AIs too, so drawn after them
             self._draw_learning_panel(hover)
         elif self.axes_panel and self.test_view is None:
             self._draw_axes_panel(hover)
-        if not (self.series_panel and self.series_objectives) and not self.learning_panel:
-            self.button(t("lab_back"), (1240, 548, 160, 34), self.back, hover)  # between panels
         if self.refresh is not None:
             if self.confirm_refresh and not self._busy():
                 self.confirm_refresh = False  # the training ended: no need to ask any more
-            if self.confirm_refresh:  # during training: a warning in words first
-                label = t("refresh_sure")
-                width = self.font.size(label)[0] + 30
-                self.button(label, (1410 - width, 8, width, 34), self.refresh, hover,
-                            color=DANGER)
-            else:                     # just the arrow (F5 does the same)
-                self.button("", (1370, 8, 40, 34), self.refresh, hover)
-                draw_refresh_icon(self.surface, (1390, 25), radius=9)
+        # The corner buttons, one under the other in the strip right of the panels:
+        # Back, window <-> full screen, Refresh
+        back = pygame.Rect(CORNER_X, 24, 32, 27)
+        self.button("", back, self.back, hover)          # back: an arrow pointing left
+        draw_back_icon(self.surface, back.center)
         if self.window_switch is not None:  # window <-> full screen (F11 does the same)
             switch, is_full = self.window_switch
-            right = 1410 - (self.font.size(t("refresh_sure"))[0] + 30 if self.confirm_refresh
-                            else 40) if self.refresh is not None else 1410
-            rect = pygame.Rect(right - 50, 8, 40, 34)
+            rect = back.move(0, 35)
             self.button("", rect, switch, hover)
             draw_window_icon(self.surface, rect.center, is_full())
+        if self.refresh is not None:
+            rect = back.move(0, 70 if self.window_switch is not None else 35)
+            if self.confirm_refresh:  # during training: a warning in words first (it
+                label = t("refresh_sure")   # sticks out to the left, over the panel)
+                width = self.font.size(label)[0] + 30
+                self.button(label, (rect.right - width, rect.y, width, 27), self.refresh,
+                            hover, color=DANGER)
+            else:                     # just the arrow (F5 does the same)
+                self.button("", rect, self.refresh, hover)
+                draw_refresh_icon(self.surface, rect.center, radius=7)
 
     def _draw_left(self, hover):
         g = self.game_settings
         x = 40
-        pygame.draw.rect(self.surface, PANEL, (x - 15, 84, 510, 790), border_radius=10)
-        self.text(t("lab_conditions"), (x, 96), self.heading)
-        self.button(t("lab_series"), (x + 330, 92, 150, 30), self._open_series, hover)
-        self.text(t("lab_deck", deck=describe_deck(g.deck())), (x, 130), self.small)
-        self.text(t("lab_players", n=g.players, others=g.players - 1), (x, 152), self.small)
+        pygame.draw.rect(self.surface, PANEL, (x - 15, 24, 510, 850), border_radius=10)
+        self.text(t("lab_conditions"), (x, 36), self.heading)
+        self.button(t("lab_series"), (x + 330, 32, 150, 30), self._open_series, hover)
+        self.text(t("lab_deck", deck=describe_deck(g.deck())), (x, 70), self.small)
+        self.text(t("lab_players", n=g.players, others=g.players - 1), (x, 92), self.small)
         names = ", ".join(n for n in CHARACTER_NAMES if n in g.characters) or t("lab_none")
         objectives = "  ·  " + t("lab_series_objectives") if g.objectives else ""
-        self.text(t("lab_characters", names=names) + objectives, (x, 174), self.small)
+        self.text(t("lab_characters", names=names) + objectives, (x, 114), self.small)
 
-        self.text(t("lab_settings"), (x, 214), self.heading)
+        self.text(t("lab_settings"), (x, 154), self.heading)
+        running = self._busy()
         for i, (name, key) in enumerate(ROWS):
-            y = 250 + i * ROW_STEP
+            y = 190 + i * ROW_STEP
+            first_button = len(self.buttons)
+            # Grayed out (shown, not clickable): everything while it trains; for a saved AI
+            # shown, what Continue cannot change (its network, its memory)
+            if name != "network" and (running or (self.shown is not None and name == "memory")):
+                self._gray_after.append((first_button, (x - 6, y - 4, 482, ROW_STEP)))
             if name == "learning":   # one button: it opens the Learning rule panel
                 self.text(t(key), (x, y + 2), self.font)
                 rect = pygame.Rect(x + 250, y, 174, 26)
@@ -809,14 +950,23 @@ class LabScreen:
             else:
                 shown = str(value)
             self.text(t(key), (x, y + 2), self.font)
-            if name == "network":  # one button: it opens the Network builder
+            if name == "network":  # one button: the Network builder (to change it), or
+                if self.shown is not None:        # the network of the AI shown, or of the
+                    open_it = lambda: self.builder.open_ai(self.shown)   # one training,
+                elif running and self.run is not None and self.run.network is not None:
+                    open_it = self.builder.open_run                       # with its weights
+                else:
+                    open_it = self.builder.open_edit
                 self.button(self._fit(network_label(value), 160), (x + 250, y, 174, 26),
-                            self.builder.open_edit, hover)
+                            open_it, hover)
             else:
-                self.button("-", (x + 250, y, 34, 26), lambda n=name: self._step(n, -1), hover)
+                # a number: - and +; a choice among names (who it practises against,
+                # opponents' cards): < and >
+                less, more = ("<", ">") if name in ("practice", "memory", "lr_decay") else ("-", "+")
+                self.button(less, (x + 250, y, 34, 26), lambda n=name: self._step(n, -1), hover)
                 img = font.render(shown, True, TEXT)
                 self.surface.blit(img, img.get_rect(center=(x + 337, y + 13)))
-                self.button("+", (x + 390, y, 34, 26), lambda n=name: self._step(n, 1), hover)
+                self.button(more, (x + 390, y, 34, 26), lambda n=name: self._step(n, 1), hover)
             help_text = t(key + "_help") if name != "network" else ""
             if name == "practice" and value.startswith("ai:"):  # the full name of that AI
                 help_text = t("lab_practice_ai", name=practice_label(value))
@@ -824,16 +974,131 @@ class LabScreen:
                 help_text = t("lab_network_help", weights=f"{self._weights(value):,}")
             self.text(self._fit(help_text, 470), (x, y + 26), self.small, TEXT_2)
 
-        self._draw_tests_row(x, 250 + len(ROWS) * ROW_STEP, hover)
+        first_button = len(self.buttons)
+        self._draw_tests_row(x, 190 + len(ROWS) * ROW_STEP, hover)
+        if running:
+            self._gray_after.append((first_button, (x - 6, 186 + len(ROWS) * ROW_STEP, 482, 60)))
+        self._gray_out()
 
-        running = self._busy()
-        self.button(t("lab_stop") if running else t("lab_train"), (x, 790, 200, 50),
-                    self._train_or_stop, hover, color=DANGER if running else BUTTON_ON)
+        if running:
+            self.button(t("lab_stop"), (x, 790, 200, 50), self._train_or_stop, hover, color=DANGER)
+        elif self.schedule_at is not None:   # waiting for its time: say when; x cancels it
+            label = t("lab_scheduled", time=self._schedule_text(self.schedule_at))
+            self.button(label, (x, 790, 150, 50), self._open_schedule, hover, color=BUTTON_ON)
+            self.button("X", (x + 155, 790, 50, 50), self._cancel_schedule, hover, color=DANGER)
+        else:
+            self.button(t("lab_train"), (x, 790, 150, 50), self._train_or_stop, hover,
+                        color=BUTTON_ON)
+            clock = pygame.Rect(x + 155, 790, 50, 50)   # schedule it for later
+            self.button("", clock, self._open_schedule, hover,
+                        color=BUTTON_ON if self.schedule_panel else None)
+            draw_clock_icon(self.surface, clock.center)
         if self.shown is not None and not running:  # prolong the training of this AI
             label = t("lab_continue", name=self._fit(self.shown["name"], 110),
                       n=self.train.updates)
             self.button(label, (x + 215, 790, 270, 50), self._continue, hover,
                         color=BUTTON_ON)
+
+    # --- Scheduled training: it starts by itself at the chosen time -----------------------
+
+    def _open_schedule(self) -> None:
+        self.schedule_panel = not self.schedule_panel
+
+    def _cancel_schedule(self) -> None:
+        self.schedule_at, self.schedule_ai, self.schedule_panel = None, None, False
+
+    def _next_time(self) -> datetime.datetime:
+        """The chosen hour:minute, today, or tomorrow if that time has passed already."""
+        now = datetime.datetime.now()
+        when = now.replace(hour=self.schedule_hour, minute=self.schedule_minute, second=0,
+                           microsecond=0)
+        return when if when > now else when + datetime.timedelta(days=1)
+
+    @staticmethod
+    def _schedule_text(when: datetime.datetime) -> str:
+        """'22:30', or '22:30 (tomorrow)' when it is not today."""
+        text = when.strftime("%H:%M")
+        return text if when.date() == datetime.date.today() else text + " " + t("lab_tomorrow")
+
+    def _step_schedule(self, minutes: int) -> None:
+        total = (self.schedule_hour * 60 + self.schedule_minute + minutes) % (24 * 60)
+        self.schedule_hour, self.schedule_minute = divmod(total, 60)
+
+    def _schedule(self, kind: str) -> None:
+        """kind: "new" (Train), "continue" (the AI shown), "series" (the Series panel's
+        trainings) or "mixed" (one general AI for them, or continue the general AI shown).
+        They start with the settings as they are THEN (they can still be changed)."""
+        self.schedule_at, self.schedule_kind = self._next_time(), kind
+        keeps_ai = kind == "continue" or (kind == "mixed" and is_universal(self.shown))
+        self.schedule_ai = self.shown if keeps_ai else None
+        self.schedule_panel = False
+
+    def _check_schedule(self) -> None:
+        """Called every frame: the time has come (and nothing else is training): start."""
+        if self.schedule_at is None or datetime.datetime.now() < self.schedule_at or self._busy():
+            return
+        kind, ai = self.schedule_kind, self.schedule_ai
+        self._cancel_schedule()
+        if ai is not None:   # the AI to continue: shown again, as when it was scheduled
+            self.shown = ai
+        if kind == "continue" and ai is not None:
+            self._continue()
+        elif kind == "series":
+            self._start_series()
+        elif kind == "mixed":
+            self._start_mixed()
+        else:
+            self._train_or_stop()
+
+    def _schedule_choices(self) -> list:
+        """(label key, kind) of what can be started later, as things are now."""
+        choices = [("lab_schedule_train", "new")]
+        if self.shown is not None and not is_universal(self.shown):
+            choices.append(("lab_schedule_continue", "continue"))
+        if self._series_plan()[0]:
+            choices.append(("lab_schedule_series", "series"))
+        if self._mixed_pool():
+            choices.append(("lab_schedule_mixed_continue" if is_universal(self.shown)
+                            else "lab_schedule_mixed", "mixed"))
+        return choices
+
+    def _draw_schedule_panel(self, hover) -> None:
+        """Over the Train button: the time (< hour > : < minute >) and what to start then."""
+        choices = self._schedule_choices()
+        rows = (len(choices) + 1) // 2           # two buttons per row
+        x, y = 40, 610 - 46 * (rows - 1)          # (taller upwards: its bottom stays put)
+        panel = pygame.Rect(x - 6, y, 482, 172 + 46 * (rows - 1))
+        pygame.draw.rect(self.surface, SURFACE, panel, border_radius=8)
+        pygame.draw.rect(self.surface, BUTTON_ON, panel, width=2, border_radius=8)
+        self.buttons.append((panel, lambda: None))   # clicks on the panel stay on it
+        self.text(t("lab_schedule_title"), (x + 8, y + 10), self.font)
+        row = y + 46
+        self.text(t("lab_schedule_time"), (x + 8, row + 4), self.font)
+        self.button("<", (x + 110, row, 34, 30), lambda: self._step_schedule(-60), hover)
+        self.text(f"{self.schedule_hour:02d}", (x + 152, row + 4), self.font)
+        self.button(">", (x + 182, row, 34, 30), lambda: self._step_schedule(60), hover)
+        self.text(":", (x + 226, row + 4), self.font)
+        self.button("<", (x + 242, row, 34, 30), lambda: self._step_schedule(-5), hover)
+        self.text(f"{self.schedule_minute:02d}", (x + 284, row + 4), self.font)
+        self.button(">", (x + 314, row, 34, 30), lambda: self._step_schedule(5), hover)
+        when = self._schedule_text(self._next_time())
+        for i, (key, kind) in enumerate(choices):
+            bx, by = x + 8 + (i % 2) * 230, y + 96 + (i // 2) * 46
+            self.button(self._fit(t(key, time=when), 210), (bx, by, 220, 40),
+                        lambda k=kind: self._schedule(k), hover, color=BUTTON_ON)
+        self.text(t("lab_schedule_hint"), (x + 8, panel.bottom - 28), self.small, TEXT_2)
+
+    def _gray_out(self) -> None:
+        """Veil the rows put in self._gray_after (and drop their buttons): shown, but they
+        cannot be changed."""
+        for first_button, rect in reversed(self._gray_after):   # (later buttons first)
+            rect = pygame.Rect(rect)
+            self.buttons[first_button:] = [b for b in self.buttons[first_button:]
+                                           if not rect.colliderect(b[0])]
+            veil = pygame.Surface(rect.size, pygame.SRCALPHA)
+            veil.fill((*PANEL[:3], 170))
+            self.surface.blit(veil, rect.topleft)
+        self._gray_after = []
 
     def _curve_data(self):
         """(practice curve, tests, settings, title) of the run or of the shown saved AI,
@@ -886,7 +1151,7 @@ class LabScreen:
     def _draw_test_result(self, meta, hover) -> None:
         """The chart area during / after a Test: one bar per opponent (win % or margin)."""
         area = CHART
-        pygame.draw.rect(self.surface, PANEL, area.inflate(70, 110).move(-10, 8), border_radius=10)
+        pygame.draw.rect(self.surface, PANEL, CHART_PANEL, border_radius=10)
         self._draw_metric_switch(hover)
         self.button(t("lab_close"), (area.right - 385, area.y - 12, 110, 30),
                     lambda: setattr(self, "test_view", None), hover)
@@ -971,6 +1236,19 @@ class LabScreen:
                 self.surface.blit(text, text.get_rect(midright=(bar.x - 8, cy)))
         self.text(t("lab_caption_margin") if margin else t("lab_test_caption",
                   n=self._players_of(meta)), (area.x, plot.bottom + 34), self.small, TEXT_2)
+
+    def _chart_players(self) -> int:
+        """The players of the games the chart's AI was trained and tested on: the AI
+        shown, or the one training. Not the Lab's conditions, which may have changed
+        meanwhile (they follow the start screen)."""
+        if self.shown is not None:
+            counts = {n for _, n in trained_on(self.shown)}
+        elif self.run is not None:
+            pool = self.run.pool or [(None, self.run.conditions.players)]
+            counts = {n for _, n in pool}
+        else:
+            counts = set()
+        return counts.pop() if len(counts) == 1 else self.game_settings.players
 
     def _players_of(self, meta) -> int:
         """The players of an AI's games: a general AI is tested on the Lab's conditions."""
@@ -1066,15 +1344,10 @@ class LabScreen:
             self.test_view = None
         curve, tests, settings, name = self._curve_data()
         area = CHART
-        pygame.draw.rect(self.surface, PANEL, area.inflate(70, 110).move(-10, 8), border_radius=10)
+        self.hover_info = ""   # set by _hover_readout while the pointer is on the chart
+        pygame.draw.rect(self.surface, PANEL, CHART_PANEL, border_radius=10)
         self.text(t(f"lab_chart_title_{self.metric}"), (area.x, area.y - 6), self.heading)  # fits
         self._draw_metric_switch(hover)
-        if self.shown is not None:     # see the network of this AI, with its weights
-            self.button(t("lab_see_network"), (area.right - 385, area.y - 12, 110, 30),
-                        lambda: self.builder.open_ai(self.shown), hover)
-        elif self.run is not None and self.run.network is not None:  # ...or the live one
-            self.button(t("lab_see_network"), (area.right - 385, area.y - 12, 110, 30),
-                        self.builder.open_run, hover)
         low, high, grid, fmt = self._scale(curve, tests)
         margin = self.metric == "margin"
         auto_low, auto_high = low, high
@@ -1084,13 +1357,10 @@ class LabScreen:
         kinds = self._test_kinds(tests, settings)
         colors = series_colors(kinds)
         legend = [(colors[k], t("lab_vs", name=self._fit(opponent_label(k), 150))) for k in kinds]
-        legend += [(AQUA, t("lab_practice_margin" if margin else "lab_practice_won")),
-                   (TEXT_2, t("lab_level") if margin
-                    else t("lab_chance", n=self.game_settings.players))]
+        legend += [(AQUA, t("lab_practice_margin" if margin else "lab_practice_won"))]
         rows = self._legend_rows(legend, area.w)
         top = 56 + 20 * (len(rows) - 1)  # a second legend row pushes the plot down
         sessions = self._sessions()
-        top += 22 if sessions else 0     # the band naming each session's practice
         plot = pygame.Rect(area.x + 40, area.y + top, area.w - 60, area.h - 34 - top)
 
         # Recessive grid and the y axis (one axis: win rate 0-100%, or point margin)
@@ -1127,9 +1397,13 @@ class LabScreen:
                     self._open_axes, hover,
                     color=BUTTON_ON if self.axes_panel
                     or self.x_range or self.y_range[self.metric] else None)
+        if self._busy() and self.run is not None:   # back to the AI being trained
+            self.button(t("lab_show"), (area.right - 200, plot.bottom + 28, 95, 28),
+                        self._show_training, hover,
+                        color=BUTTON_ON if self._showing_training() else None)
 
         # Legend (top) - identity never by colour alone: names next to the marks
-        players = self.game_settings.players
+        players = self._chart_players()   # (for the chance line: that AI's games)
         for r, row in enumerate(rows):
             lx, ly = area.x, area.y + 34 + 20 * r
             for color, label in row:
@@ -1180,15 +1454,23 @@ class LabScreen:
             self._hover_readout(hover, plot, [(u, r) for u, r in tests if in_view(u)],
                                 point, kinds, fmt, sessions)
 
-        # Under the chart: what is shown, and how the run is going
-        if margin:  # what the margin means (the win % needs no explaining)
+        # Under the chart: how the hovered test's session trained (an empty line when the
+        # pointer is not on the chart), what is shown, and how the run is going
+        # (two lines, left of the Axes / Show buttons; while pointing at the chart it takes
+        # the place of the margin's caption)
+        if self.hover_info:
+            room = area.right - (210 if self._busy() else 110) - area.x
+            for i, line in enumerate(self._wrap(self.hover_info, room, 2)):
+                self.text(line, (area.x, plot.bottom + 30 + i * 22), self.small, TEXT_2)
+        elif margin:  # what the margin means (the win % needs no explaining)
             self.text(t("lab_caption_margin"), (area.x, plot.bottom + 30), self.small, TEXT_2)
-        for i, line in enumerate(self._status_line(name, settings).split("\n")):
-            self.text(self._fit(line, 1230 - area.x), (area.x, plot.bottom + 52 + i * 22),
+        status = self._status_line(name, settings).split("\n")
+        for i, line in enumerate(status):
+            self.text(self._fit(line, CHART.right - 135 - area.x), (area.x, plot.bottom + 74 + i * 22),
                       self.small, TEXT)
         if self.shown is not None:  # the conditions this saved AI was trained for
-            self.text(self._fit(self._conditions_line(self.shown), 1230 - area.x),
-                      (area.x, plot.bottom + 74), self.small, TEXT)
+            self.text(self._fit(self._conditions_line(self.shown), CHART.right - 135 - area.x),
+                      (area.x, plot.bottom + 74 + len(status) * 22), self.small, TEXT)
 
     # --- "Test against": which opponents measure the AI during training ------------------
 
@@ -1376,7 +1658,7 @@ class LabScreen:
 
     def _overlay(self, extra: int = 0) -> pygame.Rect:
         """A panel drawn over the chart (for the checklists); `extra` pixels taller."""
-        box = CHART.inflate(70, 110).move(-10, 8)
+        box = CHART_PANEL.copy()
         box.height += extra
         pygame.draw.rect(self.surface, PANEL, box, border_radius=10)
         pygame.draw.rect(self.surface, GRID, box, width=1, border_radius=10)
@@ -1517,26 +1799,18 @@ class LabScreen:
         return runs
 
     def _draw_sessions(self, sessions, plot, point, x0, x1) -> None:
-        """Above the plot, one segment per training session (the first one, then each
-        Continue) naming who it practised against, so the aqua line can be read; a
-        dashed line in the plot where a new session begins."""
-        y = plot.y - 22
+        """A dashed line in the plot where a new training session (a Continue) begins."""
         for i, s in enumerate(sessions):
             first = s.get("first_update", 1) - 1        # its updates: first .. end
             end = sessions[i + 1].get("first_update", 1) - 1 if i + 1 < len(sessions) else x1
             start, stop = max(first, x0), min(end, x1)
             if stop <= start:
                 continue                                # outside the axes (or empty)
-            left, right = point(start, 0)[0], point(stop, 0)[0]
-            pygame.draw.line(self.surface, GRID, (left + 2, y + 18), (right - 2, y + 18), 2)
+            left = point(start, 0)[0]
             if first > x0:                               # where it began, across the plot
-                pygame.draw.line(self.surface, TEXT_2, (left, y + 14), (left, y + 22), 1)
                 for dy in range(plot.y, plot.bottom, 10):
                     pygame.draw.line(self.surface, TEXT_2, (left, dy),
                                      (left, min(dy + 5, plot.bottom)), 1)
-            if right - left > 40:
-                self.text(self._fit(session_label(s), right - left - 8), (left + 4, y - 2),
-                          self.small, TEXT_2)
 
     def _hover_readout(self, hover, plot, tests, point, kinds, fmt, sessions=()):
         """Point at the chart: the nearest test's numbers appear (no colour needed to read),
@@ -1547,11 +1821,11 @@ class LabScreen:
         x = point(update, 0)[0]
         pygame.draw.line(self.surface, TEXT_2, (x, plot.y), (x, plot.bottom), 1)
         lines = [t("lab_hover", u=update)] + [
-            f"{t('lab_vs', name=self._fit(opponent_label(k), 150))}: {fmt(result[k])}"
+            f"{t('lab_session_vs', name=self._fit(opponent_label(k), 150))}: {fmt(result[k])}"
             for k in kinds if k in result]
         session = self._session_at(sessions, update)
-        if session is not None:
-            lines.append(self._fit(session_details(session), plot.w - 40))
+        if session is not None:   # how it trained then: in its own line under the chart
+            self.hover_info = session_details(session)
         width = max(self.small.size(line)[0] for line in lines) + 20
         box = pygame.Rect(min(x + 10, plot.right - width), plot.y + 8, width,
                           10 + 20 * len(lines))
@@ -1599,10 +1873,27 @@ class LabScreen:
             return ""
         saved = run.meta["name"] if run.meta else "-"
         if run.status == "running":
-            done = max(run.update - run.start_update, 1)
-            left = run.elapsed / done * (run.target - run.update)
-            return t("lab_status_running", u=run.update, total=run.target,
-                     time=duration(run.elapsed), left=duration(left))
+            # Time left: from the updates finished so far (the one being played not
+            # counted), outliers left out (lab.time_left). Changes only when one ends.
+            seconds = time_left(run) if getattr(run, "update_seconds", None) else None
+            if seconds is not None:   # (outliers left out: see lab.typical_mean)
+                minutes = max(1, round(seconds / 60))
+                hours, minutes = divmod(minutes, 60)     # 188 min -> 3 h 8 min
+                left = (t("lab_hours_minutes", h=hours, n=minutes) if hours
+                        else t("lab_minutes", n=minutes))
+                line = t("lab_status_running", u=run.update, total=run.target,
+                         time=duration(run.elapsed), left=left)
+            else:                               # no update finished yet: nothing to go by
+                line = t("lab_status_running_start", u=run.update, total=run.target,
+                         time=duration(run.elapsed))
+            games = getattr(run, "games", None)
+            if getattr(run, "testing", False):  # a test, not this update's games
+                line += "\n" + t("lab_status_testing")
+            elif games is not None:             # this update's practice games so far
+                line += "\n" + t("lab_status_games", m=min(games.games_done,
+                                  run.settings.games_per_update),
+                                  total=run.settings.games_per_update)
+            return line
         if run.status == "stopping":
             return t("lab_status_stopping")
         if run.status in ("done", "stopped"):
@@ -1636,6 +1927,19 @@ class LabScreen:
         """How many numbers a network of this shape learns, for the current conditions."""
         return count_weights(*self.io_sizes(), hidden)
 
+    def _wrap(self, text, room, lines) -> list:
+        """The text in at most `lines` lines of `room` pixels (broken between words; the
+        last one shortened with "..." if it still does not fit)."""
+        out, words = [], text.split(" ")
+        while words and len(out) < lines - 1:
+            line = words.pop(0)
+            while words and self.small.size(line + " " + words[0])[0] <= room:
+                line += " " + words.pop(0)
+            out.append(line)
+        if words:
+            out.append(self._fit(" ".join(words), room))
+        return out
+
     def _fit(self, text, room) -> str:
         """Shorten a text with "..." until it is at most `room` pixels wide."""
         while self.small.size(text)[0] > room and len(text) > 4:
@@ -1652,36 +1956,58 @@ class LabScreen:
             line += "  ·  " + learning_summary(rule).rsplit("   ", 1)[0]
         return line
 
+    # The saved AIs list: newest first, MODELS_SHOWN in sight, the mouse wheel scrolls it
+    models_scroll = 0                        # how many of the newest are scrolled past
+    models_rect = pygame.Rect(0, 0, 0, 0)    # where the list is (for the wheel)
+
+    @_in_english
+    def wheel(self, pos, steps: int) -> None:
+        """The mouse wheel at `pos`: over the saved AIs, +1 = further down the list."""
+        if self.models_rect.collidepoint(pos):
+            self.models_scroll += steps      # kept within the list when it is drawn
+
     def _draw_models(self, hover):
         models = self.models()
-        x, y0 = CHART.x - 10, 600
-        pygame.draw.rect(self.surface, PANEL, (x - 15, y0 - 12, 830, 286), border_radius=10)
+        x, y0 = CHART.x - 10, 560   # (right under the chart: no Back button between)
+        # as wide as the chart's panel above it (the extra room goes to the numbers)
+        self.models_rect = pygame.Rect(CHART_PANEL.x, y0 - 12, CHART_PANEL.w, 326)
+        right = self.models_rect.right   # the buttons keep to the right edge
+        pygame.draw.rect(self.surface, PANEL, self.models_rect, border_radius=10)
         self.text(t("lab_saved", n=len(models)), (x, y0), self.heading)
         if self.renaming is not None:
             hint = self.small.render(t("lab_rename_hint"), True, TEXT_2)
-            self.surface.blit(hint, hint.get_rect(topright=(x + 790, y0 + 6)))
+            self.surface.blit(hint, hint.get_rect(topright=(right - 10, y0 + 6)))
         if not models:
             self.text(t("lab_none_saved"), (x, y0 + 40), self.font, TEXT_2)
-        for i, meta in enumerate(models[-5:][::-1]):  # the 5 newest
+        newest_first = models[::-1]
+        self.models_scroll = max(0, min(self.models_scroll, len(models) - MODELS_SHOWN))
+        if len(models) > MODELS_SHOWN:      # a thin scroll bar: where in the list we are
+            bar = pygame.Rect(right - 13, y0 + 38, 5, MODELS_SHOWN * 46 - 12)
+            pygame.draw.rect(self.surface, BUTTON, bar, border_radius=2)
+            top = bar.y + bar.h * self.models_scroll / len(models)
+            pygame.draw.rect(self.surface, TEXT_2, (bar.x, top, bar.w,
+                             max(10, bar.h * MODELS_SHOWN / len(models))), border_radius=2)
+        shown_now = newest_first[self.models_scroll:self.models_scroll + MODELS_SHOWN]
+        for i, meta in enumerate(shown_now):
             y = y0 + 38 + i * 46
             best = meta.get("best") or {}
             if self.renaming is not None and self.renaming["id"] == meta["id"]:
                 self._draw_name_box(x, y)
             else:
-                self._draw_row_text(meta, best, x, y, hover)
+                self._draw_row_text(meta, best, x, y, hover, right - 335)
             shown = self.shown is not None and self.shown["id"] == meta["id"]
-            self.button(t("lab_show"), (x + 470, y, 84, 34), lambda m=meta: self._show(m),
+            self.button(t("lab_show"), (right - 325, y, 84, 34), lambda m=meta: self._show(m),
                         hover, color=BUTTON_ON if shown else None)
             testing = meta["id"] in self.testing
             panel = self.test_panel is not None and self.test_panel["id"] == meta["id"]
-            self.button(t("lab_testing") if testing else t("lab_test"), (x + 560, y, 100, 34),
+            self.button(t("lab_testing") if testing else t("lab_test"), (right - 235, y, 100, 34),
                         (lambda: None) if testing else (lambda m=meta: self._open_test_panel(m)),
                         hover, color=BUTTON_ON if panel else None)
-            self.button(t("lab_clone"), (x + 666, y, 68, 34), lambda m=meta: self._clone(m),
-                        hover)
-            self._trash_button(meta, (x + 740, y), hover)
+            self.button("", (right - 129, y, 40, 34), lambda m=meta: self._clone(m), hover)
+            draw_copy_icon(self.surface, (right - 109, y + 17))
+            self._trash_button(meta, (right - 83, y), hover)
 
-    def _draw_row_text(self, meta, best, x, y, hover) -> None:
+    def _draw_row_text(self, meta, best, x, y, hover, end) -> None:
         """The AI's name (click it to rename) and, after it, its numbers."""
         name = self.font.render(self._fit_font(meta["name"], 200, self.font), True, TEXT)
         rect = name.get_rect(topleft=(x, y))
@@ -1695,7 +2021,7 @@ class LabScreen:
         if is_universal(meta):
             details = t("lab_general_tag") + " · " + details
         left = rect.right + 12
-        self.text(self._fit(details, x + 460 - left), (left, y + 3), self.small)
+        self.text(self._fit(details, end - left), (left, y + 3), self.small)
 
     def _fit_font(self, text, room, font) -> str:
         while font.size(text)[0] > room and len(text) > 4:

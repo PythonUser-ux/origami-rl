@@ -225,8 +225,9 @@ OBJECTIVES_SUFFIX = "+obj"
 
 
 # "+obj" = all the Objectives may come out; "+obj:0,3,7" = only these (their numbers in
-# objectives.OBJECTIVES). Always at the very end of the deck name.
-_OBJECTIVES_END = re.compile(r"\+obj(?::([\d,]+))?$")
+# objectives.OBJECTIVES). A number right after "obj" is how many a game deals ("+obj2",
+# "+obj2:0,3,7"); without it, players + 1. Always at the very end of the deck name.
+_OBJECTIVES_END = re.compile(r"\+obj(\d+)?(?::([\d,]+))?$")
 
 
 def has_objectives(variant: str) -> bool:
@@ -242,20 +243,27 @@ def chosen_objectives(variant: str) -> list[int] | None:
     """The Objectives a deck name allows: None = all of them (or no Objectives at all:
     see has_objectives), else their numbers, in order."""
     match = _OBJECTIVES_END.search(variant)
-    if match is None or match.group(1) is None:
+    if match is None or match.group(2) is None:
         return None
-    return sorted({int(n) for n in match.group(1).split(",") if n})
+    return sorted({int(n) for n in match.group(2).split(",") if n})
 
 
-def objectives_suffix(chosen, total: int = 10) -> str:
+def objectives_count(variant: str) -> int | None:
+    """How many Objectives a game with this deck name deals: None = players + 1."""
+    match = _OBJECTIVES_END.search(variant)
+    return int(match.group(1)) if match and match.group(1) else None
+
+
+def objectives_suffix(chosen, total: int = 10, count: int | None = None) -> str:
     """The end of a deck name for these Objectives: "+obj" for all, "+obj:1,4" for some,
-    "" for none."""
+    "" for none; with count, how many a game deals ("+obj2", "+obj2:1,4")."""
     chosen = sorted(set(chosen))
     if not chosen:
         return ""
+    start = OBJECTIVES_SUFFIX + (str(count) if count else "")
     if len(chosen) >= total:
-        return OBJECTIVES_SUFFIX
-    return OBJECTIVES_SUFFIX + ":" + ",".join(map(str, chosen))
+        return start
+    return start + ":" + ",".join(map(str, chosen))
 
 
 def custom_deck_name(copies: dict[str, int]) -> str:

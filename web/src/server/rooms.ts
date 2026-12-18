@@ -14,8 +14,10 @@
 
 import { randomBytes } from "node:crypto";
 import { CHARACTER_NAMES, deckContents, FAMILY_KEYS, OBJECTIVES_SUFFIX, objectivesSuffix } from "../engine/cards.ts";
-import { ActionTable, GreedyPlayer, Layer, NetworkPlayer, Observer, Player, RandomPlayer, readLayers } from "../engine/ai.ts";
-import { Action, applyAction, handLimit, legalActions, objectivesMet, paymentRange, score, startTracking, winners } from "../engine/rules.ts";
+import {
+  ActionTable, GreedyPlayer, Layer, NetworkPlayer, Observer, Player, RandomPlayer, readLayers, UNIVERSAL_VARIANT,
+} from "../engine/ai.ts";
+import { Action, active, applyAction, drawBudget, handLimit, legalActions, objectivesMet, paymentRange, score, startTracking, winners } from "../engine/rules.ts";
 import { DISCARD_POOL, GameState, decider, gameOver, newGame, MIN_PLAYERS, MAX_PLAYERS } from "../engine/state.ts";
 import { PyRandom } from "../engine/random.ts";
 import { loadGame, saveGame, SavedGame } from "../engine/save.ts";
@@ -39,7 +41,9 @@ const runs = (room: Room, p: Person) => isAdmin(p.name) || room.owner === p.pub;
 
 // "Play against the AI" (the showcase page): a private room per visitor, the best AI
 // already seated and the game started, nothing to set up. Its conditions are the AI's.
-export const SOLO_AI = "20261217-102100-162";   // AI 162-1204, exotic + polar with Ninja, Mercante
+// The demo's ONLY AI (the proposal page's "play against the AI"): GEN, a general AI
+// trained on every pair of families, 2 players, no Characters, no Objectives
+export const SOLO_AI = "20261217-115606-163";
 export const SOLO_PREFIX = "solo-";
 
 export interface Person {
@@ -69,7 +73,8 @@ export interface Seat {
   kind: "human" | "random" | "greedy" | "ai";
   pub?: string;         // the person sitting here (kind "human")
   ai?: string;
-  name: string;         // shown to everybody, can be changed while playing
+  name: string;         // shown to everybody, can be changed while playing ("": the AI's own name)
+  aiName?: string;      // kind "ai": that AI's name (the default name, shown when name is "")
   color?: string;       // kept when the computer takes over a person's seat
 }
 
@@ -112,6 +117,25 @@ export interface AiInfo {
   id: string; name: string; variant: string; players: number; characters: string[];
   memory: boolean; obs_size: number; n_actions: number; best: Record<string, number> | null;
   updates: number; layers: { type: string; in?: number; out?: number; size?: number; offset?: number }[];
+  // a general AI (export_web.py): it reads any game, and is offered for the games it
+  // trained on, [deck name, players] each
+  universal?: boolean; pool?: [string, number][];
+}
+
+/** A deck name written the same way whatever the order of its families and Characters. */
+function canonical(variant: string): string {
+  const obj = /\+obj\d*(:[\d,]*)?$/.exec(variant)?.[0] ?? "";
+  const [fam, chars] = variant.slice(0, variant.length - obj.length).split("+chars:");
+  const families = fam.startsWith("families:") ? "families:" + fam.slice(9).split(",").sort().join(",") : fam;
+  return families + (chars ? "+chars:" + chars.split(",").sort().join(",") : "") + obj;
+}
+
+/** Can this AI play this game? An ordinary AI: only its own. A general AI: the games
+ *  it trained on (it could read others, but never learned them). */
+export function aiPlays(ai: AiInfo, variant: string, players: number): boolean {
+  if (!ai.universal) return ai.variant === variant && ai.players === players;
+  const wanted = canonical(variant);
+  return (ai.pool ?? []).some(([v, n]) => n === players && canonical(v) === wanted);
 }
 
 export interface Deps {
@@ -135,7 +159,7 @@ const connected = (p: Person, now: number) => now - p.lastSeen < CONNECTED_MS;
 function emptyRoom(id: string): Room {
   return {
     id, version: 0, phase: "lobby", people: {},
-    config: { families: { sea: 3 }, characters: [], bots: [{ kind: "greedy", name: "Greedy" }] },
+    config: { families: { sea: 3 }, characters: [], bots: [{ kind: "greedy", name: "" }] },
     variant: "", seats: [], seed: 0, game: null, dice: null, log: [], peeks: {}, frames: {},
   };
 }
@@ -191,17 +215,60 @@ function prune(room: Room, now: number) {   // in the lobby, people who left are
   for (const [pub, p] of Object.entries(room.people)) if (!connected(p, now)) delete room.people[pub];
 }
 
-/** A new solo game: a fresh room, this visitor in it as its owner, the showcase AI
- *  opposite, already started. The answer says which room (the page then opens it). */
-async function solo(deps: Deps, body: Record<string, any>) {
-  const ai = (await deps.catalog()).find((a) => a.id === SOLO_AI);
-  if (!ai) throw new RoomError(503, "no_ai");
-  const families: Record<string, number> = {};
-  const [familyPart] = ai.variant.replace(/^families:/, "").split("+");
-  for (const pair of familyPart.split(",")) {
-    const [k, n] = pair.split("=");
-    families[k] = Number(n);
+/** The games a visitor can choose for a solo game: 2 families (1 copy each) and no or 2
+ *  Character pairs, 2 players, no Objectives, for which some AI is offered. */
+export function soloGames(catalog: AiInfo[]): { families: string[]; characters: string[] }[] {
+  const games = new Map<string, { families: string[]; characters: string[] }>();
+  const consider = (variant: string, players: number) => {
+    if (players !== 2 || /\+obj/.test(variant) || !variant.startsWith("families:")) return;
+    const [fam, ch] = variant.split("+chars:");
+    const parts = fam.slice(9).split(",").map((p) => p.split("="));
+    if (parts.length !== 2 || parts.some(([k, n]) => !FAMILY_KEYS.includes(k) || n !== "1")) return;
+    const characters = ch ? ch.split(",") : [];
+    if (characters.length !== 0 && characters.length !== 2) return;
+    const families = FAMILY_KEYS.filter((k) => parts.some(([p]) => p === k));
+    const sorted = CHARACTER_NAMES.filter((c) => characters.includes(c));
+    games.set(families.join(",") + "|" + sorted.join(","), { families, characters: sorted });
+  };
+  for (const ai of catalog) {
+    if (ai.universal) for (const [v, n] of ai.pool ?? []) consider(v, n);
+    else consider(ai.variant, ai.players);
   }
+  return [...games.values()];
+}
+
+/** The AI for a solo game of this deck: the most trained of those that play it. */
+function soloAi(catalog: AiInfo[], variant: string): AiInfo | undefined {
+  return catalog.filter((a) => aiPlays(a, variant, 2)).sort((x, y) => y.updates - x.updates)[0];
+}
+
+/** A new solo game: a fresh room, this visitor in it as its owner, an AI opposite,
+ *  already started. The visitor may choose the game (body.families: 2 family keys,
+ *  body.characters: none or 2 Character pairs); without a choice, the showcase AI's
+ *  own game. The answer says which room (the page then opens it). */
+/** The AIs the demo may use: only SOLO_AI. */
+const demoCatalog = (catalog: AiInfo[]) => catalog.filter((a) => a.id === SOLO_AI);
+
+async function solo(deps: Deps, body: Record<string, any>) {
+  const catalog = demoCatalog(await deps.catalog());
+  let ai: AiInfo | undefined, families: Record<string, number> = {}, characters: string[] = [];
+  if (Array.isArray(body.families)) {
+    const keys = FAMILY_KEYS.filter((k) => body.families.includes(k));
+    characters = CHARACTER_NAMES.filter((c) => (Array.isArray(body.characters) ? body.characters : []).includes(c));
+    // (the demo: no Characters)
+    if (keys.length !== 2 || characters.length !== 0) throw new RoomError(400, "bad_deck");
+    for (const k of keys) families[k] = 1;
+    ai = soloAi(catalog, deckName(families, characters));
+    if (!ai) throw new RoomError(400, "no_ai_for_game");
+  } else {
+    ai = catalog.find((a) => a.id === SOLO_AI);
+    if (!ai) throw new RoomError(503, "no_ai");
+    // no choice made: one of the demo's games, at random (no Characters)
+    const games = soloGames([ai]).filter((g) => !g.characters.length);
+    if (!games.length) throw new RoomError(503, "no_ai");
+    for (const k of games[Math.floor(Math.random() * games.length)].families) families[k] = 1;
+  }
+  const chosen = ai;
   const id = SOLO_PREFIX + token(9);
   return update(deps, id, true, async (room, now) => {
     const name = cleanName(body.name) || "Guest";
@@ -209,10 +276,9 @@ async function solo(deps: Deps, body: Record<string, any>) {
     const me: Person = { pub: token(5), token: token(), name, color, joined: now, lastSeen: now };
     room.people[me.pub] = me;
     room.owner = me.pub;
-    room.config = { families, characters: [...ai.characters], objectives: false,
-      bots: [{ kind: "ai", ai: ai.id, name: "AI" }] };
-    await start(deps, room);
-    if (room.variant !== ai.variant) throw new RoomError(500, "solo_variant");   // the AI's own game
+    room.config = { families, characters, objectives: false,
+      bots: [{ kind: "ai", ai: chosen.id, name: "" }] };   // "": called by the AI's name
+    await start(deps, room);   // (it checks that this AI plays this game)
     return { room: id, token: me.token, view: view(room, me, now, []) };
   });
 }
@@ -220,6 +286,8 @@ async function solo(deps: Deps, body: Record<string, any>) {
 export async function handle(deps: Deps, id: string, body: Record<string, any>) {
   const op = String(body.op ?? "");
   if (op === "solo") return solo(deps, body);
+  if (op === "solo_games") return { games: soloGames(demoCatalog(await deps.catalog())), families: FAMILY_KEYS,
+    characters: CHARACTER_NAMES };
   const since = Number.isInteger(body.since) ? Number(body.since) : null;   // the last move this phone showed
   if (op === "view") {
     const found = await deps.load(id);
@@ -408,7 +476,7 @@ async function checkConfig(deps: Deps, raw: any): Promise<Config> {
     const kind = b?.kind;
     if (kind !== "random" && kind !== "greedy" && kind !== "ai") throw new RoomError(400, "bad_seat");
     if (kind === "ai" && !catalog.some((a) => a.id === b.ai)) throw new RoomError(400, "bad_ai");
-    return { kind, ai: kind === "ai" ? String(b.ai) : undefined, name: cleanName(b.name) || `Bot ${i + 1}` };
+    return { kind, ai: kind === "ai" ? String(b.ai) : undefined, name: cleanName(b.name) };   // "": the AI's own name
   });
   const pool = Array.isArray(raw?.objectivePool)
     ? [...new Set<number>(raw.objectivePool.map(Number).filter((n: number) => Number.isInteger(n) && n >= 0 && n < 10))]
@@ -432,12 +500,13 @@ async function start(deps: Deps, room: Room): Promise<void> {
   const catalog = await deps.catalog();
   for (const bot of room.config.bots) {
     const ai = bot.kind === "ai" ? catalog.find((a) => a.id === bot.ai) : null;
-    if (bot.kind === "ai" && (!ai || ai.variant !== variant || ai.players !== players)) throw new RoomError(400, "bad_ai");
+    if (bot.kind === "ai" && (!ai || !aiPlays(ai, variant, players))) throw new RoomError(400, "bad_ai");
   }
   Object.assign(room, {
     variant, phase: "playing", seed: randomBytes(4).readUInt32LE() >>> 1, log: [], peeks: {}, frames: {}, undo: null,
     seats: [...humans.map((p): Seat => ({ kind: "human", pub: p.pub, name: p.name })),
-      ...room.config.bots.map((b): Seat => ({ kind: b.kind, ai: b.ai, name: b.name }))],
+      ...room.config.bots.map((b): Seat => ({ kind: b.kind, ai: b.ai, name: b.name,
+        aiName: b.kind === "ai" ? catalog.find((a) => a.id === b.ai)?.name : undefined }))],
   });
   const s = newGame(room.seed, variant, players);
   if (room.seats.some((seat) => seat.kind === "ai" && catalog.find((x) => x.id === seat.ai)?.memory)) {
@@ -505,6 +574,7 @@ export function ranking(s: GameState) {
 }
 
 const networks = new Map<string, { layers: Layer[]; info: AiInfo }>();
+let universalTable: ActionTable | null = null;   // the general AIs' menu (made once)
 
 async function playerFor(deps: Deps, room: Room, seat: Seat, dice: PyRandom): Promise<Player> {
   if (seat.kind === "greedy") return new GreedyPlayer();
@@ -515,6 +585,10 @@ async function playerFor(deps: Deps, room: Room, seat: Seat, dice: PyRandom): Pr
       networks.set(seat.ai!, { info, layers: readLayers(info, await deps.weights(info.id)) });
     }
     const { layers, info } = networks.get(seat.ai!)!;
+    if (info.universal) {   // its own layout and menu, whatever the game
+      universalTable ??= new ActionTable(UNIVERSAL_VARIANT);
+      return new NetworkPlayer(layers, new Observer(room.variant, room.seats.length, info.memory, true), universalTable);
+    }
     return new NetworkPlayer(layers, new Observer(room.variant, room.seats.length, info.memory));
   }
   return new RandomPlayer(dice);
@@ -544,6 +618,18 @@ async function advance(deps: Deps, room: Room, s: GameState, table: ActionTable)
 
 // --- What one person may see -------------------------------------------------------------------------
 
+/** The starting hands as dealt (RULES.md §2: face up, so everybody may see them), and who
+ *  starts. Rebuilt from the seed: the same seed deals the same cards. The page replays
+ *  the deal once, card by card, at the start of the game. */
+function openingDeal(room: Room) {
+  try {
+    const start = newGame(room.seed, room.variant, room.seats.length);
+    return { id: room.seed, hands: start.players.map((p) => p.hand.map((c) => c.name)), starting: start.startingPlayer };
+  } catch {
+    return null;
+  }
+}
+
 async function catalogFor(deps: Deps, room: Room, me: Person | null) {
   if (!me || !runs(room, me) || room.phase === "playing") return [];
   return (await deps.catalog()).map(({ layers, obs_size, n_actions, ...a }) => a);
@@ -565,7 +651,7 @@ export function view(room: Room, person: Person | null, now: number, catalog: un
     config: room.config, catalog, colors: COLORS,
     seats: room.seats.map((s, i) => {
       const p = s.pub ? room.people[s.pub] : undefined;
-      return { name: s.name, kind: s.kind, ai: s.ai, me: i === me, color: p?.color ?? s.color ?? BOT_COLOR,
+      return { name: s.name, aiName: s.aiName, kind: s.kind, ai: s.ai, me: i === me, color: p?.color ?? s.color ?? BOT_COLOR,
         online: s.kind !== "human" || (!!p && connected(p, now)) };
     }),
     log: room.log.slice(-60).map(hideGive),
@@ -605,8 +691,16 @@ export function view(room: Room, person: Person | null, now: number, catalog: un
         paid: top.paid, discount: top.discount, optional: top.optional, rule: top.rule,
         cost: top.cost, source: top.source, exclude: top.exclude, free: top.free,
         pay: top.kind === "pay" && top.card ? paymentRange(top.card, top.discount, s) : null,
-        direction: top.direction, cards: top.cards.map((c) => c.name) } : null,
+        direction: top.direction, cards: top.cards.map((c) => c.name),
+        // whose card, and which, the question comes from ("because of Mario's Zebra")
+        cause: s.cause ? { seat: s.cause[0], card: s.cause[1] } : null } : null,
       legal: mine ? legalActions(s).map((a) => ({ n: table.encode(a), a })) : [],
+      // On your turn a Draw Line card worth up to this many folds can be drawn in one click
+      // (Draw, then take it), as in the game window. 0: not now (not Nobile giallo's turn either,
+      // whose Draw first asks which card of the line to replace).
+      quickDraw: mine && top?.kind === "main" && !(active(s, "nobile_giallo") && s.drawLine.length)
+        ? drawBudget(s, who) : 0,
+      deal: openingDeal(room),
       peek: me >= 0 ? room.peeks[me] ?? null : null,
       winners: gameOver(s) ? winners(s) : null,
     },

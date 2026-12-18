@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { ActionTable, Observer } from "../src/engine/ai.ts";
+import { ActionTable, Observer, UNIVERSAL_VARIANT } from "../src/engine/ai.ts";
 import { applyAction, score, startTracking, winners } from "../src/engine/rules.ts";
 import { decider, gameOver, newGame } from "../src/engine/state.ts";
 
@@ -23,11 +23,17 @@ test(`replays ${games.length} Python games move by move`, () => {
     const table = new ActionTable(g.variant);
     const plain = new Observer(g.variant, g.players);
     const memory = new Observer(g.variant, g.players, true);
-    g.steps.forEach(([number, legal, obs, obsMemory]: [number, string, string, string], i: number) => {
+    const general = new ActionTable(UNIVERSAL_VARIANT);          // a general AI at this table
+    const wide = new Observer(g.variant, g.players, false, true);
+    const wideMemory = new Observer(g.variant, g.players, true, true);
+    g.steps.forEach(([number, legal, obs, obsMemory, gLegal, gObs, gMemory]: string[] & [number], i: number) => {
       const who = decider(s);
       assert.equal(sha(table.legal(s)), legal, `${where}, step ${i}: legal moves differ`);
       assert.equal(sha(plain.observe(s, who)), obs, `${where}, step ${i}: observation differs`);
       assert.equal(sha(memory.observe(s, who)), obsMemory, `${where}, step ${i}: memory differs`);
+      assert.equal(sha(general.legal(s)), gLegal, `${where}, step ${i}: general moves differ`);
+      assert.equal(sha(wide.observe(s, who)), gObs, `${where}, step ${i}: general observation differs`);
+      assert.equal(sha(wideMemory.observe(s, who)), gMemory, `${where}, step ${i}: general memory differs`);
       applyAction(s, table.decode(number));
     });
     assert.equal(gameOver(s), g.over, `${where}: game over`);
