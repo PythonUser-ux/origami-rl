@@ -105,7 +105,8 @@ class Deal:
         if self.finished(now):
             totals = [sum(c.folds for s, c in self.order if s == seat) for seat in range(seats)]
             tie = totals.count(min(totals)) > 1     # then the starting player was drawn at random
-            screen.text(t("deal_starts_tie" if tie else "deal_starts", name=game.name(self.starting)),
+            key = ("deal_starts_tie" if tie else "deal_starts") + ("_you" if self.starting == 0 else "")
+            screen.text(t(key, name=game.name(self.starting)),   # (seat 0: you, "You start")
                         (box.x + 28, box.bottom - 62), screen.title, GOLD)
             self.go_rect = pygame.Rect(box.right - 200, box.bottom - 70, 172, 46)
             hovered = self.go_rect.collidepoint(mouse)

@@ -795,13 +795,27 @@ def family_deck(families, copies=1) -> str:
     return "families:" + ",".join(f"{k}={count[k]}" for k in families)
 
 
-def family_sets(families: int, max_copies: int = 1, pool=None) -> list[dict]:
+def family_sets(families: int, max_copies: int = 1, pool=None, repeat: bool = False) -> list[dict]:
     """Every deck of exactly `families` different families, each family 1 .. max_copies
-    times. pool: the families to choose from (None = all of them). itertools.product([1, 2], repeat=2) -> (1,1), (1,2), (2,1), (2,2): every way
+    times. pool: the families to choose from (None = all of them).
+    itertools.product([1, 2], repeat=2) -> (1,1), (1,2), (2,1), (2,2): every way
     to give each of the 2 families 1 or 2 copies.
-    2 families, up to 2 copies: 36 pairs x 4 = 144 decks."""
+    2 families, up to 2 copies: 36 pairs x 4 = 144 decks.
+
+    repeat=True: `families` is how many family decks are put together, and the same
+    family may come more than once (at most max_copies times): 2 out of {Sea, Farm} ->
+    Sea+Sea (= Sea x2), Sea+Farm, Farm+Farm.
+    itertools.combinations_with_replacement(["a","b"], 2) -> ("a","a"), ("a","b"), ("b","b")."""
+    ordered = _in_order(FAMILY_KEYS, pool)
+    if repeat:
+        decks = []
+        for chosen in itertools.combinations_with_replacement(ordered, families):
+            copies = {k: chosen.count(k) for k in dict.fromkeys(chosen)}   # {"sea": 2}
+            if max(copies.values()) <= max_copies:
+                decks.append(copies)
+        return decks
     return [dict(zip(fams, copies))
-            for fams in itertools.combinations(_in_order(FAMILY_KEYS, pool), families)
+            for fams in itertools.combinations(ordered, families)
             for copies in itertools.product(range(1, max_copies + 1), repeat=families)]
 
 
@@ -822,9 +836,10 @@ def _in_order(every: list, pool) -> list:
 def series_conditions(families: int, characters: int, players, max_copies: int = 1,
                       skip: int = 0, skip_families: int = 0, skip_characters: int = 0,
                       seed: int = 0, trained=frozenset(), family_pool=None,
-                      character_pool=None, objectives: bool = False, objective_pool=None):
+                      character_pool=None, objectives: bool = False, objective_pool=None,
+                      repeat: bool = False):
     """Every combination: each set of exactly `families` families (each 1 .. max_copies
-    copies, see family_sets),
+    copies, see family_sets; repeat: the same family may come more than once),
     each set of exactly `characters` Character pairs, each number of players in `players`.
     family_pool / character_pool: the families / Characters the sets are chosen from
     (None = all of them): 2 families out of {Sea, Sky, Farm} -> 3 sets.
@@ -844,7 +859,7 @@ def series_conditions(families: int, characters: int, players, max_copies: int =
     trained: conditions that already have a saved AI. A series makes the FIRST AI of
     each conditions (more training is done one AI at a time), so they are left out
     (before the last skip)."""
-    decks = family_sets(families, max_copies, family_pool)
+    decks = family_sets(families, max_copies, family_pool, repeat)
     character_sets = list(itertools.combinations(_in_order(CHARACTER_NAMES, character_pool),
                                                  characters))
     decks = skip_some(decks, skip_families, seed)
@@ -885,12 +900,15 @@ def skip_some(found: list, percent: int, seed: int = 0) -> list:
 
 def count_series(families: int, characters: int, players, max_copies: int = 1,
                  family_pool=None, character_pool=None, objectives: bool = False,
-                 objective_pool=None) -> int:
+                 objective_pool=None, repeat: bool = False) -> int:
     """How many combinations, before checking the deck sizes (instant, for the screen).
     (The Objectives switch does not change how many.)"""
     from math import comb  # comb(9, 2) = 36: the ways to choose 2 things out of 9
     n_families = len(_in_order(FAMILY_KEYS, family_pool))
     n_characters = len(_in_order(CHARACTER_NAMES, character_pool))
+    if repeat:   # (few enough to count one by one)
+        return (len(family_sets(families, max_copies, family_pool, repeat=True))
+                * comb(n_characters, characters) * len(players))
     return (comb(n_families, families) * max_copies ** families   # copies: k per family
             * comb(n_characters, characters) * len(players))
 

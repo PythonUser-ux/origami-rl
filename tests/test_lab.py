@@ -501,3 +501,16 @@ def test_a_scheduled_training_starts_by_itself_at_its_time():
         lab.schedule_at = datetime.datetime.now() - datetime.timedelta(seconds=1)
         lab._check_schedule()
     assert started == ["new", "series", "mixed"]
+
+
+def test_a_series_with_repeated_families():
+    """Repetitions on: n family decks put together, the same family up to k times."""
+    from origami_rl.training.lab import count_series, family_sets, series_conditions
+    two = {"sea", "farm"}
+    assert family_sets(2, 2, two, repeat=True) == [{"sea": 2}, {"sea": 1, "farm": 1}, {"farm": 2}]
+    assert family_sets(2, 1, two, repeat=True) == [{"sea": 1, "farm": 1}]   # k = 1: no repeats
+    assert family_sets(3, 2, two, repeat=True) == [{"sea": 2, "farm": 1}, {"sea": 1, "farm": 2}]
+    # all 9 families, 2 decks: the 36 pairs + 9 doubles; the count matches the list
+    assert count_series(2, 0, (2,), 2, repeat=True) == 45
+    found, small = series_conditions(2, 0, (2,), 2, repeat=True)
+    assert len(found) + small == 45 and found[0].variant == "sea_x2"

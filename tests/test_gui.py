@@ -1034,3 +1034,24 @@ def test_objectives_drop_down_and_count(screen):
     variant = settings.deck()
     assert objectives_count(variant) == 2
     assert len(new_game(1, variant, num_players=3).objectives) == 2
+
+
+def test_the_series_panel_repeat_switch(screen):
+    """The Repeat families switch: n may then go past the number of families (up to k each)."""
+    from origami_rl.gui_lab import LabScreen
+    from origami_rl.gui_setup import Settings
+    page = LabScreen(screen.surface, Settings(), back=lambda: None)
+    page.draw((0, 0))
+    page._open_series()
+    page.series_fams.clear()
+    page.series_fams.update({"sea", "farm"})
+    page.series_k = 2
+    page._change_series("series_n", 5)
+    assert page.series_n == 2                    # 2 different families at most...
+    page._toggle_repeat()
+    page._change_series("series_n", 5)
+    assert page.series_n == 4                    # ...or 2 families x 2 copies each
+    assert {c.variant for c in page._series_plan()[0]} >= {"families:sea=2,farm=2"}
+    page._change_series("series_k", -1)          # 1 copy each: n comes back to 2
+    assert page.series_n == 2
+    page.draw((0, 0))                            # the panel draws with the switch on
