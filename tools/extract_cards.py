@@ -303,7 +303,8 @@ RETAKE = SOURCE / "retake"   # one photo per card, named after it: retake/Gatto.
 RETAKE_LIGHT = 135           # the green marble is dark, the card is light
 # The red Characters have dark red brush strokes on their bottom corners, which look like
 # table: the card would be cut short. Their bottom corners come from the top edge instead.
-RETAKE_FROM_TOP = {"Lottatore di sumo rosso", "Nobile rosso", "Pescatore rosso"}
+RETAKE_FROM_TOP = {"Lottatore di sumo rosso", "Nobile rosso", "Pescatore rosso",
+                   "Attore rosso", "Samurai rosso", "Mercante rosso"}
 
 
 def retake(names=None) -> None:
