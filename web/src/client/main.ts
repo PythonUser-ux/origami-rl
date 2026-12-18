@@ -10,7 +10,7 @@ import { t, setLang, lang, familyName } from "./i18n.ts";
 import { familyIcon, familyMarker, rich } from "./symbols.ts";
 import { play, playMove, soundOn, toggleSound } from "./sounds.ts";
 import { plan, fly, fresh } from "./animate.ts";
-import { chosenObjectives, deckContents, hasObjectives, objectivesSuffix, withoutObjectives } from "../engine/cards.ts";
+import { chosenObjectives, deckContents, hasObjectives, objectivesCount, objectivesSuffix, withoutObjectives } from "../engine/cards.ts";
 import { OBJECTIVES } from "../engine/objectives.ts";
 import { STARTING_FOLDS } from "../engine/state.ts";
 
@@ -428,7 +428,8 @@ function deckOf(config: Any) {
   const chars = CHARACTERS.filter((c) => config.characters.includes(c));
   if (chars.length) base += "+chars:" + chars.join(",");
   if (!config.objectives) return base;
-  return base + (objectivesSuffix(config.objectivePool ?? OBJECTIVES.map((_, i) => i)) || "+obj");
+  return base + (objectivesSuffix(config.objectivePool ?? OBJECTIVES.map((_, i) => i), OBJECTIVES.length,
+    config.objectiveCount ?? null) || "+obj");
 }
 
 /** A computer player's own name: its AI's name, or "Greedy" / "Random" (translated). */
@@ -487,11 +488,7 @@ function adminSetup(humans: number) {
   const objectives = h("button", { type: "button", class: "chip" + (c.objectives ? " on" : ""),
     "aria-pressed": String(!!c.objectives), onclick: () => {
       c.objectives = !c.objectives;
-      if (c.objectives) {   // as many as a game deals: 1 per player + 1 (chosen at random)
-        const all = OBJECTIVES.map((_, i) => i).sort(() => Math.random() - 0.5);
-        const n = Math.min(OBJECTIVES.length, total + 1);
-        c.objectivePool = n >= OBJECTIVES.length ? null : all.slice(0, n).sort((a, b) => a - b);
-      }
+      if (c.objectives) { c.objectivePool = null; c.objectiveCount = null; }   // all may come out; players + 1
       send();
     } },
     (c.objectives ? "✓ " : "") + t("setup_objectives"));
@@ -524,6 +521,7 @@ function adminSetup(humans: number) {
     c.characters = ch ? ch.split(",") : [];
     c.objectives = hasObjectives(variant);
     c.objectivePool = chosenObjectives(variant);
+    c.objectiveCount = objectivesCount(variant);
     const n = Math.max(0, ai.players - humans);
     if (!n) return toast(t("no_seat_left"));
     c.bots = Array.from({ length: n }, (_, i) => ({ kind: "ai", ai: ai.id, name: n > 1 ? `${ai.name} ${i + 1}` : ai.name }));
@@ -535,6 +533,9 @@ function adminSetup(humans: number) {
     h("h3", {}, t("families")), families,
     h("h3", {}, t("characters")), chars,
     h("h3", {}, t("objectives_title")), h("div", { class: "chips" }, objectives),
+    c.objectives ? stepper(t("objectives_how_many"), c.objectiveCount ?? Math.min(OBJECTIVES.length, total + 1),
+      1, Math.min(OBJECTIVES.length, (c.objectivePool ?? OBJECTIVES).length), (v) => {
+        c.objectiveCount = v === total + 1 ? null : v; send(); }) : null,
     h("small", { class: "muted" }, t(c.objectives ? "objectives_which" : "setup_objectives_hint")),
     c.objectives ? objectiveChips(new Set<number>(c.objectivePool ?? OBJECTIVES.map((_, i) => i)), (i) => {
       const pool = new Set<number>(c.objectivePool ?? OBJECTIVES.map((_, j) => j));
@@ -1218,9 +1219,11 @@ function objectivesBox(g: Any) {
   (g.players ?? []).forEach((p: Any, seat: number) => { if (p.objective !== null && p.objective !== undefined) taken.push([seat, p.objective]); });
   if (!open.length && !taken.length) return null;
   const meets = new Set<number>(g.meets ?? []);
-  const row = (i: number, extra: string, cls: string) => h("li", { class: "objective" + cls },
-    h("b", { class: "pts" }, "+" + OBJECTIVES[i].points), " ", objectiveText(i),
-    extra ? h("small", { class: "muted" }, " · " + extra) : null);
+  // each Objective: its picture (from the real card), its points, and what it asks on hover
+  const row = (i: number, extra: string, cls: string) => h("li", { class: "objective" + cls, title: objectiveText(i) },
+    h("img", { src: `objectives/${OBJECTIVES[i].key}.jpg`, alt: objectiveText(i), loading: "lazy" }),
+    h("b", { class: "pts" }, "+" + OBJECTIVES[i].points),
+    extra ? h("small", {}, extra) : null);
   return h("div", { class: "objectives" }, h("small", {}, t("objectives_title")),
     h("ul", {}, ...open.map((i) => row(i, meets.has(i) ? t("objective_you_meet") : "", meets.has(i) ? " met" : "")),
       ...taken.map(([seat, i]) => row(i, t("objective_taken", { name: view.seats[seat]?.name ?? "?" }), " taken"))));

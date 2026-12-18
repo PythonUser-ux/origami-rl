@@ -7,6 +7,7 @@ import gameTexts from "./game-texts.json";
 type Texts = Record<string, string>;
 
 const EN: Texts = {
+  objectives_how_many: "How many in a game",
   ask_draw_exact: "Spider: take cards from the row worth EXACTLY {budget} more folds.",
   last_turns: "Last turns: {n} left", last_turn: "Last turn of the game!", your_last_turn: "This is your last turn: make it count!",
   last_turns_why: "The deck ran out for the 2nd time: this round ends, then one more round.",
@@ -75,6 +76,7 @@ const EN: Texts = {
 };
 
 const IT: Texts = {
+  objectives_how_many: "Quanti in una partita",
   ask_draw_exact: "Ragno: prendi dalla fila carte per ESATTAMENTE altre {budget} pieghe.",
   last_turns: "Ultimi turni: ne restano {n}", last_turn: "Ultimo turno della partita!", your_last_turn: "È il tuo ultimo turno: sfruttalo!",
   last_turns_why: "Il mazzo è finito per la 2ª volta: si chiude questo giro e se ne gioca un altro.",

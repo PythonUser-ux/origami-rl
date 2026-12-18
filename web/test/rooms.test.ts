@@ -47,6 +47,8 @@ test("deck names are the start screen's", () => {
   assert.equal(deckName({ sea: 1, farm: 1 }, ["Ninja"], true), "families:sea=1,farm=1+chars:Ninja+obj");
   assert.equal(deckName({ sea: 3 }, [], true), "sea_x3+obj");
   assert.equal(deckName({ sea: 3 }, [], true, [7, 2]), "sea_x3+obj:2,7");
+  assert.equal(deckName({ sea: 3 }, [], true, [7, 2], 2), "sea_x3+obj2:2,7");
+  assert.equal(deckName({ sea: 3 }, [], true, null, 4), "sea_x3+obj4");
 });
 
 /** Play until the end: whoever must choose picks a move; checks secrecy every step. */

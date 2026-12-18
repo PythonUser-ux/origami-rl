@@ -67,6 +67,7 @@ export interface Config {
   bots: Bot[];
   objectives?: boolean;   // the Objectives expansion (rooms made before it: off)
   objectivePool?: number[] | null;   // ...which may come out (null = all 10)
+  objectiveCount?: number | null;    // ...how many a game deals (null = players + 1)
 }
 
 export interface Seat {
@@ -166,14 +167,15 @@ function emptyRoom(id: string): Room {
 
 /** {sea: 1, farm: 2} + ["Ninja"] -> "families:sea=1,farm=2+chars:Ninja" (the start screen's names) */
 export function deckName(families: Record<string, number>, characters: string[], objectives = false,
-  objectivePool: number[] | null = null): string {
+  objectivePool: number[] | null = null, objectiveCount: number | null = null): string {
   const used = FAMILY_KEYS.filter((k) => (families[k] ?? 0) > 0);
   let base = used.length === 1 && used[0] === "sea" ? `sea_x${families.sea}`
     : "families:" + used.map((k) => `${k}=${families[k]}`).join(",");
   const chars = CHARACTER_NAMES.filter((c) => characters.includes(c));
   if (chars.length) base += "+chars:" + chars.join(",");
   if (!objectives) return base;
-  return base + (objectivesSuffix(objectivePool ?? Array.from({ length: 10 }, (_, i) => i)) || OBJECTIVES_SUFFIX);
+  return base + (objectivesSuffix(objectivePool ?? Array.from({ length: 10 }, (_, i) => i), 10, objectiveCount)
+    || OBJECTIVES_SUFFIX);
 }
 
 // --- Requests ------------------------------------------------------------------------------------
@@ -481,8 +483,10 @@ async function checkConfig(deps: Deps, raw: any): Promise<Config> {
   const pool = Array.isArray(raw?.objectivePool)
     ? [...new Set<number>(raw.objectivePool.map(Number).filter((n: number) => Number.isInteger(n) && n >= 0 && n < 10))]
     : null;
+  const count = Number(raw?.objectiveCount);
   return { families, characters, bots, objectives: raw?.objectives === true,
-    objectivePool: pool && pool.length ? pool.sort((a, b) => a - b) : null };
+    objectivePool: pool && pool.length ? pool.sort((a, b) => a - b) : null,
+    objectiveCount: Number.isInteger(count) && count >= 1 && count <= 10 ? count : null };
 }
 
 async function start(deps: Deps, room: Room): Promise<void> {
@@ -490,7 +494,7 @@ async function start(deps: Deps, room: Room): Promise<void> {
   const players = humans.length + room.config.bots.length;
   if (players < MIN_PLAYERS || players > MAX_PLAYERS) throw new RoomError(400, "bad_players");
   const variant = deckName(room.config.families, room.config.characters, !!room.config.objectives,
-    room.config.objectivePool ?? null);
+    room.config.objectivePool ?? null, room.config.objectiveCount ?? null);
   try {
     deckContents(variant);
     newGame(0, variant, players);
