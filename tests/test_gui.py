@@ -393,14 +393,14 @@ def test_the_lab_screen_draws_and_every_button_works(screen, tmp_path, monkeypat
     assert not page.key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_l))  # not typing
     # "Practice against" now also offers the saved AI, by its name
     choices = page._choices("practice")
-    assert choices[:3] == ["random", "greedy", "self"] and len(choices) == 4
-    for _ in range(3):
+    assert choices[:4] == ["random", "greedy", "self", "league"] and len(choices) == 5
+    for _ in range(4):
         page._step("practice", 1)
-    assert page.train.practice == choices[3]
+    assert page.train.practice == choices[4] and choices[4].startswith("ai:")
     page.draw((0, 0))
     assert gui_lab.practice_label(page.train.practice) == "Campione è"
     # "Test against": tick the saved AI, untick Random; at least one always stays
-    ai = choices[3]
+    ai = choices[4]
     page.choosing_tests = True
     page._toggle_test(ai)
     page._toggle_test("random")

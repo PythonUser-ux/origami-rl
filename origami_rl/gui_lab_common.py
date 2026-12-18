@@ -42,7 +42,7 @@ CHOICES = {
     "games_per_update": [4, 8, 16, 32, 64, 128, 256, 512],
     "learning_rate": [round(0.001 * i, 3) for i in range(1, 31)],   # 0.001, 0.002 ... 0.03
     "margin_bonus": [round(0.01 * i, 2) for i in range(11)],   # 0, 0.01, 0.02 ... 0.10
-    "practice": ["random", "greedy", "self"],
+    "practice": ["random", "greedy", "self", "league"],
     "eval_every": list(range(5, 105, 5)),      # 5, 10 ... 100 updates
     "eval_games": list(range(20, 420, 20)),    # 20, 40 ... 400 games
     "seed": list(range(100)),

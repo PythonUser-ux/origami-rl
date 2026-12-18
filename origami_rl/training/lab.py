@@ -27,6 +27,7 @@ import time
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from origami_rl.agents.greedy_agent import GreedyAgent
@@ -182,7 +183,9 @@ class Settings:
     learning_rate: float = 0.003  # how big each turn of the knobs is
     margin_bonus: float = 0.01    # extra reward per point ahead of the best opponent
     practice: str = "random"      # who it plays against while learning: random, greedy,
-                                  # "self" (copies of its own network: self-play), or
+                                  # "self" (copies of its own network: self-play),
+                                  # "league" (a pool: itself, Greedy, Random and its own
+                                  # snapshots; see League), or
                                   # "ai:<id>" (a saved AI trained for the same conditions)
     eval_every: int = 10          # test it every this many updates...
     eval_games: int = 60          # ...with this many games against each test opponent
@@ -203,6 +206,82 @@ LR_DECAY_END = 0.1   # with lr_decay, the last update uses 10% of the learning r
 ALGORITHMS = ("reinforce", "actor_critic", "ppo")
 PAST_EVERY = 25      # with past_versions: a copy of the AI every this many updates...
 PAST_KEEP = 10       # ...keeping the latest this many
+
+
+LEAGUE_EVERY = 20    # practice "league": a snapshot of the AI every this many updates...
+LEAGUE_KEEP = 8      # ...keeping the latest this many
+LEAGUE_FIXED = ("self", "greedy", "random")   # always in the league
+LEAGUE_STEP = 0.1    # how fast a win rate follows new games (see League.record)
+LEAGUE_FLOOR = 0.02  # even an opponent beaten every time keeps a few games
+
+
+class League:
+    """Practice "league": a POOL of opponents instead of one, the hardest played most.
+
+    The pool: the AI itself as it is now ("self", self-play), Greedy, Random and frozen
+    snapshots of the AI (one every LEAGUE_EVERY updates, the latest LEAGUE_KEEP).
+    Old snapshots keep the AI from forgetting how to beat its old styles; Greedy and
+    Random keep it honest against players that are not like itself.
+
+    Each opponent has a win rate (the AI's, against it), learned from the practice games
+    themselves. Before each update every game's opponent is drawn at random, each one
+    with a weight (1 - win rate)^2 + LEAGUE_FLOOR ("prioritized" choice): beaten 50% ->
+    0.27, beaten 90% -> 0.03. So most games go to the opponents it beats least, like
+    practising the exercises you get wrong rather than those you already know."""
+
+    def __init__(self):
+        # each member: its key ("self", "greedy", "random" or "@<update>": a snapshot),
+        # the AI's win rate against it (unknown at first: 50%) and the games played
+        self.members = [{"key": key, "win": 0.5, "games": 0} for key in LEAGUE_FIXED]
+        self.snapshots: list[tuple[str, dict]] = []   # (key, weights), oldest first
+
+    def add_snapshot(self, update: int, weights: dict) -> None:
+        """A frozen copy of the AI joins; past LEAGUE_KEEP, the oldest one leaves."""
+        key = f"@{update}"
+        self.snapshots.append((key, {k: v.clone() for k, v in weights.items()}))
+        self.members.append({"key": key, "win": 0.5, "games": 0})
+        if len(self.snapshots) > LEAGUE_KEEP:
+            gone, _ = self.snapshots.pop(0)
+            self.members = [m for m in self.members if m["key"] != gone]
+
+    @property
+    def past(self) -> list[dict]:
+        """The snapshots' weights, in order (the workers keep a player for each)."""
+        return [weights for _, weights in self.snapshots]
+
+    def weights(self) -> list[float]:
+        return [(1 - m["win"]) ** 2 + LEAGUE_FLOOR for m in self.members]
+
+    def picks(self, seeds: list[int], rng) -> dict:
+        """{seed: opponent} for this update's games: "self", "greedy", "random", or a
+        number (that snapshot, as in self.past). Drawn with the weights above."""
+        weights = self.weights()
+        total = sum(weights)
+        chosen = rng.choice(len(self.members), size=len(seeds), p=[w / total for w in weights])
+        position = {key: i for i, (key, _) in enumerate(self.snapshots)}
+        codes = [position.get(m["key"], m["key"]) for m in self.members]
+        return {seed: codes[i] for seed, i in zip(seeds, chosen)}
+
+    def record(self, picks: dict, seeds: list[int], episodes) -> None:
+        """After the games: each win rate moves LEAGUE_STEP of the way towards each new
+        result (1 = won, 0 = lost). An "exponential moving average": recent games count
+        most, so the rate follows the AI as it improves."""
+        by_code = {}
+        for m in self.members:
+            code = next((i for i, (key, _) in enumerate(self.snapshots) if key == m["key"]),
+                        m["key"])
+            by_code[code] = m
+        for seed, episode in zip(seeds, episodes):
+            member = by_code[picks[seed]]
+            won = 1.0 if episode.final_reward > 0 else 0.0
+            member["win"] += LEAGUE_STEP * (won - member["win"])
+            member["games"] += 1
+
+    def summary(self) -> list[tuple[str, float, float]]:
+        """[(key, win rate, share of the next games)], for the Lab's status line."""
+        weights = self.weights()
+        total = sum(weights)
+        return [(m["key"], m["win"], w / total) for m, w in zip(self.members, weights)]
 
 
 def learning_rate_at(s: Settings, step: int, steps: int) -> float:
@@ -374,6 +453,7 @@ class TrainingRun:
             self.critic_optimizer = torch.optim.Adam(self.critic.parameters(),
                                                      lr=s.learning_rate)
         self.past = []                   # weights of earlier versions (past_versions)
+        self.league = League() if s.practice == "league" else None
         if self.resume is not None:
             self._continue_from(self.resume, network, optimizer)
         else:
@@ -465,10 +545,18 @@ class TrainingRun:
                 break
             began = time.time()
             seeds = [game_seed(s.seed, update, i) for i in range(s.games_per_update)]
-            if s.past_versions and (update - self.start_update - 1) % PAST_EVERY == 0:
+            picks = None
+            if self.league is not None:   # a league: a snapshot now and then, then each
+                if (update - self.start_update - 1) % LEAGUE_EVERY == 0:   # game's opponent
+                    self.league.add_snapshot(update - 1, network.state_dict())
+                picks = self.league.picks(seeds, np.random.default_rng([s.seed, update]))
+                self.past = self.league.past
+            elif s.past_versions and (update - self.start_update - 1) % PAST_EVERY == 0:
                 self.past = (self.past + [{k: v.clone() for k, v in
                                            network.state_dict().items()}])[-PAST_KEEP:]
-            episodes = self.games.practice(network, seeds, self.past)  # all cores at once
+            episodes = self.games.practice(network, seeds, self.past, picks)  # all cores
+            if self.league is not None and not self._stop.is_set():
+                self.league.record(picks, seeds, episodes)
             if self._stop.is_set():
                 break            # Stop while they played: this update is thrown away
             rate = learning_rate_at(s, update - self.start_update,

@@ -75,6 +75,7 @@ class Worker:
             self._set_opponents(self.practice_env,
                                 practice_opponent(practice, conditions, folder))
         self.opponents = dict(self.practice_env.opponents)   # the practice opponent(s)
+        self.league_players = {}   # practice "league": its fixed members, made when needed
         self.past: list[PolicyAgent] = []   # earlier versions of the AI (Lab: Past versions)
         self.test_envs: dict[str, OrigamiEnv] = {}
 
@@ -83,10 +84,24 @@ class Worker:
         env.opponents = {seat: agent for seat in env.opponents}
         env.opponent = env.opponents[1]
 
-    def practice(self, weights, seeds: list[int], past: list | None = None) -> list[Episode]:
+    def _league_player(self, code):
+        """A league member: "self" (this network, as it is now), "greedy", "random", or a
+        number: that snapshot (self.past)."""
+        if isinstance(code, int):
+            return self.past[code]
+        if code not in self.league_players:
+            from origami_rl.training.lab import make_baseline
+            self.league_players[code] = (PolicyAgent(self.network, explore=True)
+                                         if code == "self" else
+                                         make_baseline(code, self.conditions.variant))
+        return self.league_players[code]
+
+    def practice(self, weights, seeds: list[int], past: list | None = None,
+                 picks: dict | None = None) -> list[Episode]:
         """Play one practice game per seed; return the records. `past`: the weights of
         earlier versions of the AI. With some, each game's opponents are, by its seed,
-        the practice opponent or one of those versions (all equally often)."""
+        the practice opponent or one of those versions (all equally often).
+        picks: a league (lab.League) chose each game's opponent: {seed: member}."""
         self.network.load_state_dict(weights)
         past = past or []
         while len(self.past) < len(past):
@@ -97,7 +112,9 @@ class Worker:
             agent.network.load_state_dict(old)
         episodes = []
         for seed in seeds:
-            if past:   # (without, the table stays exactly as it was set up)
+            if picks is not None:   # a league: the opponent chosen for this game
+                self._set_opponents(self.practice_env, self._league_player(picks[seed]))
+            elif past:   # (without, the table stays exactly as it was set up)
                 pick = seed % (len(past) + 1)
                 if pick == 0:
                     self.practice_env.opponents = dict(self.opponents)
@@ -174,8 +191,8 @@ def _start_worker(*args) -> None:
     _worker = Worker(*args)
 
 
-def _practice(weights, past, seeds):
-    return _worker.practice(weights, seeds, past)
+def _practice(weights, past, picks, seeds):
+    return _worker.practice(weights, seeds, past, picks)
 
 
 def _test(weights, kind, opponent, seeds):
@@ -218,8 +235,8 @@ class GamePool:
         """Run `job` on every group of seeds at the same time; results in seed order."""
         if self.local is not None:
             if job is _practice:
-                weights, past = args
-                return [self.local.practice(weights, seeds, past)]
+                weights, past, picks = args
+                return [self.local.practice(weights, seeds, past, picks)]
             weights, kind, opponent = args
             return [self.local.test(weights, kind, seeds, opponent)]
         futures = [self.executor.submit(job, *args, group)
@@ -227,10 +244,13 @@ class GamePool:
         return [future.result() for future in futures]
 
     def practice(self, network: PolicyNetwork, seeds: list[int],
-                 past: list | None = None) -> list[Episode]:
+                 past: list | None = None, picks: dict | None = None) -> list[Episode]:
+        """picks: {seed: opponent} chosen by a league (every worker gets them all and
+        looks up its own games' seeds)."""
         weights = network.state_dict()
         self.counter.value = 0   # a new update: no games played yet
-        return [episode for group in self._run(_practice, weights, past or [], seeds=seeds)
+        return [episode for group in self._run(_practice, weights, past or [], picks,
+                                               seeds=seeds)
                 for episode in group]
 
     def test(self, network: PolicyNetwork, kind: str, seeds: list[int],

@@ -465,6 +465,8 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
             help_text = t(key + "_help") if name != "network" else ""
             if name == "practice" and value.startswith("ai:"):  # the full name of that AI
                 help_text = t("lab_practice_ai", name=practice_label(value))
+            if name == "practice" and value == "league":
+                help_text = t("lab_practice_league")
             if name == "network":
                 help_text = t("lab_network_help", weights=f"{self._weights(value):,}")
             self.text(self._fit(help_text, 470), (x, y + 26), self.small, TEXT_2)
@@ -548,6 +550,8 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
                 line += "\n" + t("lab_status_games", m=min(games.games_done,
                                   run.settings.games_per_update),
                                   total=run.settings.games_per_update)
+                if getattr(run, "league", None) is not None:   # how it does against each
+                    line += "  ·  " + self._league_text(run.league)
             return line
         if run.status == "stopping":
             return t("lab_status_stopping")
@@ -557,6 +561,16 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
         if run.status.startswith("error"):
             return t("lab_status_error", error=run.status[7:])
         return ""
+
+    @staticmethod
+    def _league_text(league) -> str:
+        """"league: Greedy 92% · Itself 51% · @20 80%": the AI's win rate against each
+        member, hardest first (those get most of the games)."""
+        names = {"self": t("opponent_self"), "greedy": t("opponent_greedy"),
+                 "random": t("opponent_random")}
+        rows = sorted(league.summary(), key=lambda row: row[1])
+        return t("lab_league", rows=" · ".join(f"{names.get(key, key)} {win:.0%}"
+                                                for key, win, _ in rows))
 
     def _conditions_line(self, meta) -> str:
         if is_universal(meta):
