@@ -144,6 +144,20 @@ def opening(light: np.ndarray, steps: int) -> np.ndarray:
     return mask
 
 
+def closing(mask: np.ndarray, steps: int) -> np.ndarray:
+    """The opposite of opening: grow the area `steps` pixels, then shrink it back. Gaps
+    thinner than about 2 x steps are filled (a dark printed line across the card), and
+    the outer edges come back where they were."""
+    for _ in range(steps):
+        mask = _shift_all(mask, np.logical_or)
+    for _ in range(steps):
+        mask = _shift_all(mask, np.logical_and)
+    return mask
+
+
+CLOSING = 5   # pixels: dark lines inside the card thinner than about twice this are filled
+
+
 def card_region(light: np.ndarray) -> np.ndarray:
     """The light pixels connected to the middle of the box (grown step by step).
 
@@ -175,6 +189,105 @@ def corners(region: np.ndarray) -> np.ndarray:
         (xs[np.argmax(xs + ys)], ys[np.argmax(xs + ys)]),   # bottom-right: biggest x + y
         (xs[np.argmin(xs - ys)], ys[np.argmin(xs - ys)]),   # bottom-left: smallest x - y
     ], dtype=float)
+
+
+# --- Better corners: fit each side with a straight line -------------------------------
+# corners() above takes the most extreme pixel towards each diagonal. Real cards have
+# ROUNDED corners, so that pixel lies inside the true corner and the card comes out a
+# little too small on every side. Here each side gets a straight line, fitted through the
+# middle 60% of that side only (away from the round corners); two neighbouring lines
+# meet at the true, sharp corner.
+
+def table_colour(photo: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The table's typical colour and how much it varies, from the photo's border (the
+    marble all round the cards). The median: a few light veins or a card do not count."""
+    border = np.concatenate([photo[:8].reshape(-1, 3), photo[-8:].reshape(-1, 3),
+                             photo[:, :8].reshape(-1, 3), photo[:, -8:].reshape(-1, 3)])
+    colour = np.median(border, axis=0)
+    return colour, np.median(np.abs(border - colour), axis=0) + 1
+
+
+TABLE_DISTANCE = 6   # a pixel this many "typical variations" away from the table: card...
+TABLE_MAX = 80       # ...but never needing more than this (0-255): a marble with bright
+                     # veins varies a lot, and pale card areas (a grey shadow) would be lost
+
+
+def not_table(pixels: np.ndarray, table) -> np.ndarray:
+    """Every pixel clearly unlike the table: light paper, but also the dark coloured
+    strips and scrolls a brightness threshold would mistake for table."""
+    colour, spread = table
+    return (np.abs(pixels - colour) > np.minimum(TABLE_DISTANCE * spread, TABLE_MAX)).any(axis=2)
+
+
+def _side_points(region: np.ndarray) -> dict:
+    """The region's edge on each side, from the middle 60% of that side."""
+    xs, ys = np.nonzero(region)
+    x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
+    points = {"top": [], "bottom": [], "left": [], "right": []}
+    for x in range(int(x0 + 0.2 * (x1 - x0)), int(x0 + 0.8 * (x1 - x0))):
+        column = np.nonzero(region[x])[0]
+        if len(column):
+            points["top"].append((x, column.min()))
+            points["bottom"].append((x, column.max()))
+    for y in range(int(y0 + 0.2 * (y1 - y0)), int(y0 + 0.8 * (y1 - y0))):
+        row = np.nonzero(region[:, y])[0]
+        if len(row):
+            points["left"].append((row.min(), y))
+            points["right"].append((row.max(), y))
+    return {side: np.array(p, dtype=float) for side, p in points.items()}
+
+
+def _fit_line(points: np.ndarray, horizontal: bool) -> tuple[float, float]:
+    """A straight line through the points: y = a x + b for the top and bottom, x = a y + b
+    for the sides. Points far from it (a notch, a bump) are dropped and it is fitted again."""
+    u, v = (points[:, 0], points[:, 1]) if horizontal else (points[:, 1], points[:, 0])
+    keep = np.ones(len(u), dtype=bool)
+    for _ in range(3):
+        a, b = np.polyfit(u[keep], v[keep], 1)    # least squares: the best straight line
+        error = np.abs(v - (a * u + b))
+        keep = error < max(2.0, 2.5 * np.median(error[keep]))
+    return a, b
+
+
+def fitted_corners(region: np.ndarray) -> np.ndarray:
+    """The 4 true corners (top-left, top-right, bottom-right, bottom-left) where the
+    fitted sides meet. Falls back on corners() if a side has too few points."""
+    points = _side_points(region)
+    if min(len(p) for p in points.values()) < 20:
+        return corners(region)
+    top, bottom = _fit_line(points["top"], True), _fit_line(points["bottom"], True)
+    left, right = _fit_line(points["left"], False), _fit_line(points["right"], False)
+
+    def meet(h, v):   # where y = h0 x + h1 crosses x = v0 y + v1
+        y = (h[0] * v[1] + h[1]) / (1 - h[0] * v[0])
+        return (v[0] * y + v[1], y)
+    return np.array([meet(top, left), meet(top, right), meet(bottom, right),
+                     meet(bottom, left)], dtype=float)
+
+
+def card_shaped(quad: np.ndarray) -> bool:
+    """About 1.4 times as long as wide (standing up, or lying sideways)."""
+    ratio = card_ratio(quad)
+    return 1.2 < max(ratio, 1 / ratio) < 1.7
+
+
+def find_quad(pixels: np.ndarray, light: int, table=None) -> np.ndarray:
+    """The card's 4 corners in these pixels. With the table's colour: the new way
+    (anything unlike the table, sides fitted with lines); but if that finds nothing, or
+    nearly everything (the border was not table: the card fills the photo), or it is
+    not a card's shape, the older way (light pixels, extreme corners)."""
+    if table is not None:
+        region = card_region(opening(closing(not_table(pixels, table), CLOSING), OPENING))
+        share = region.sum() / region.size
+        # touching the box's edge: it ran into the neighbouring cards (family photos)
+        touches = region[0].any() or region[-1].any() or region[:, 0].any() or region[:, -1].any()
+        if 0.1 < share < 0.9 and not touches:
+            quad = fitted_corners(region)
+            if card_shaped(quad):
+                return quad
+    region = card_region(opening(pixels.mean(axis=2) > light, OPENING))
+    quad = fitted_corners(region)                 # light pixels, but the sides fitted
+    return quad if card_shaped(quad) else corners(region)
 
 
 def perspective(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
@@ -253,10 +366,12 @@ def main(only=None, names=None) -> None:
         if only and file not in only:
             continue
         photo = pygame.surfarray.array3d(pygame.image.load(SOURCE / file)).astype(float)
+        table = table_colour(photo)
         for name, box in boxes.items():
             if names and name not in names:
                 continue
-            save_card(photo, name, box, sideways, alpha, LIGHT_CARD.get(name, LIGHT_FOR.get(file, LIGHT)))
+            save_card(photo, name, box, sideways, alpha,
+                      LIGHT_CARD.get(name, LIGHT_FOR.get(file, LIGHT)), table=table)
 
 
 def bottom_from_top(quad: np.ndarray, ratio: float) -> np.ndarray:
@@ -279,16 +394,17 @@ def card_ratio(quad: np.ndarray) -> float:
     return sides / ends
 
 
-def save_card(photo, name, box, sideways, alpha, light=LIGHT, from_top=None):
+def save_card(photo, name, box, sideways, alpha, light=LIGHT, from_top=None, table=None):
     """Find one card inside its box, straighten it, clean it, save it. Returns the 4
     corners found. from_top: a height / width ratio = only trust the top edge (see
-    bottom_from_top)."""
+    bottom_from_top). table: the table's colour (table_colour): then "card" is anything
+    unlike the table and the sides are fitted with straight lines (fitted_corners);
+    without, the older way (light pixels, extreme corners)."""
     left, top, width, height = box
     width = min(width, photo.shape[0] - left)    # boxes may reach past the photo's edge
     height = min(height, photo.shape[1] - top)
     pixels_in_box = photo[left:left + width, top:top + height]
-    region = card_region(opening(pixels_in_box.mean(axis=2) > light, OPENING))
-    quad = corners(region) + (left, top)          # back to photo coordinates
+    quad = find_quad(pixels_in_box, light, table) + (left, top)   # back to photo coordinates
     if from_top:
         quad = bottom_from_top(quad, from_top)
     pixels = enhance(straighten(photo, quad, sideways))
@@ -328,16 +444,17 @@ def retake(names=None) -> None:
         photo = load(path)
         box = (0, 0, photo.shape[0], photo.shape[1])
         if names and path.stem not in names:   # not re-cut: only measured
-            light = opening(photo.mean(axis=2) > RETAKE_LIGHT, OPENING)
-            ratios.append(card_ratio(corners(card_region(light))))
+            ratios.append(card_ratio(find_quad(photo, RETAKE_LIGHT, table_colour(photo))))
             continue
-        ratios.append(card_ratio(save_card(photo, path.stem, box, False, alpha, RETAKE_LIGHT)))
+        ratios.append(card_ratio(save_card(photo, path.stem, box, False, alpha, RETAKE_LIGHT,
+                                           table=table_colour(photo))))
     ratio = float(np.median(ratios)) if ratios else CARD_SIZE[1] / CARD_SIZE[0]
     for path in paths:
         if path.stem in RETAKE_FROM_TOP and (not names or path.stem in names):
             photo = load(path)
             box = (0, 0, photo.shape[0], photo.shape[1])
-            save_card(photo, path.stem, box, False, alpha, RETAKE_LIGHT, from_top=ratio)
+            save_card(photo, path.stem, box, False, alpha, RETAKE_LIGHT, from_top=ratio,
+                      table=table_colour(photo))
 
 
 if __name__ == "__main__":
