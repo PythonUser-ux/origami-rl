@@ -362,15 +362,16 @@ class OnlineScreen:
             if cx > x + 600:
                 cx, y = x, y + 52
         bottom = y + 44
-        cx += 10
+        if s.characters or s.objectives:   # the Characters (and Objectives): a row below
+            cx, y = x, y + 56
+            bottom = y + 60
         for name in sorted(s.characters):
             picture = CHARACTER_PAIRS[name][0]
             if self.images is not None:
-                self.images.blit_card(self.surface, picture, ((cx, y - 8), (40, 60)))
+                self.images.blit_card(self.surface, picture, ((cx, y), (40, 60)))
             cx += 46
-            bottom = max(bottom, y + 52)
         if s.objectives:
-            box = pygame.Rect(cx + 6, y + 4, 44, 36)   # an Objective card, with how many
+            box = pygame.Rect(cx + 6, y + 12, 44, 36)   # an Objective card, with how many
             pygame.draw.rect(self.surface, (230, 214, 170), box, border_radius=5)
             pygame.draw.rect(self.surface, GLOW, box, width=2, border_radius=5)
             img = self.font.render(str(s.objectives_dealt()), True, (40, 40, 40))
