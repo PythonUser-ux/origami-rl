@@ -74,6 +74,7 @@ export interface Config {
   objectives?: boolean;   // the Objectives expansion (rooms made before it: off)
   objectivePool?: number[] | null;   // ...which may come out (null = all 10)
   objectiveCount?: number | null;    // ...how many a game deals (null = players + 1)
+  watchers?: string[];               // people in the room who only watch (their pub ids)
 }
 
 export interface Seat {
@@ -496,11 +497,14 @@ async function checkConfig(deps: Deps, raw: any): Promise<Config> {
   const count = Number(raw?.objectiveCount);
   return { families, characters, bots, objectives: raw?.objectives === true,
     objectivePool: pool && pool.length ? pool.sort((a, b) => a - b) : null,
-    objectiveCount: Number.isInteger(count) && count >= 1 && count <= 10 ? count : null };
+    objectiveCount: Number.isInteger(count) && count >= 1 && count <= 10 ? count : null,
+    watchers: Array.isArray(raw?.watchers) ? raw.watchers.map(String).slice(0, MAX_PEOPLE) : [] };
 }
 
 async function start(deps: Deps, room: Room): Promise<void> {
-  const humans = Object.values(room.people).sort((a, b) => a.joined - b.joined).slice(0, MAX_PLAYERS);
+  const watching = new Set(room.config.watchers ?? []);   // the admin left them out: they watch
+  const humans = Object.values(room.people).filter((p) => !watching.has(p.pub))
+    .sort((a, b) => a.joined - b.joined).slice(0, MAX_PLAYERS);
   const players = humans.length + room.config.bots.length;
   if (players < MIN_PLAYERS || players > MAX_PLAYERS) throw new RoomError(400, "bad_players");
   const variant = deckName(room.config.families, room.config.characters, !!room.config.objectives,

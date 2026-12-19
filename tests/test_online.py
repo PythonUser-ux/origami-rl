@@ -265,3 +265,25 @@ def test_the_start_screen_chooses_the_room_s_game():
     button.on_click()
     assert done == [1]
     assert not any(b.rect.topleft == (1100, 790) for b in setup.buttons)   # no Tutorial
+
+
+def test_the_admin_can_let_people_watch(tmp_path):
+    pygame.init()
+    pygame.display.set_mode((1440, 900))
+    from origami_rl.gui_online import OnlineScreen
+    s = Settings()
+    s.players, s.opponents = 3, ["greedy", "random"]
+    screen = OnlineScreen(pygame.Surface((1440, 900)), s, None, None, None,
+                          profile_file=tmp_path / "p.json")
+    screen.page = "room"
+    screen.view = {"phase": "lobby", "you": {"pub": "a", "admin": True}, "catalog": [],
+                   "people": [{"pub": p, "name": p, "color": "#22c55e", "admin": False,
+                               "online": True, "seated": False} for p in ("a", "b", "c")]}
+    assert [p["pub"] for p in screen.players_in()] == ["a", "b", "c"]   # everybody plays
+    screen.toggle_watching("b")                       # Bob only watches
+    assert [p["pub"] for p in screen.players_in()] == ["a", "c"]
+    config = room_config(s, len(screen.players_in()), screen.watching)
+    assert config["watchers"] == ["b"] and len(config["bots"]) == 1     # a computer takes his seat
+    screen.draw((0, 0))                               # (his row is a button: back in)
+    screen.toggle_watching("b")
+    assert len(screen.players_in()) == 3

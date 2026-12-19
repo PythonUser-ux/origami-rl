@@ -268,3 +268,17 @@ test("Play against the AI: a private room, the showcase AI seated, the game star
   const again = await play({ op: "start", token: first.token });
   assert.equal(again.phase, "playing");
 });
+
+test("the admin can leave people out: they watch, computer players take the seats", async () => {
+  const { deps } = memoryDeps();
+  const a = await call(deps, { op: "join", name: "andrea", ...ADMIN });
+  const bea = await call(deps, { op: "join", name: "Bea" });
+  const cleo = await call(deps, { op: "join", name: "Cleo" });
+  await call(deps, { op: "config", token: a.token, config: { families: { sea: 1, farm: 1 }, characters: [],
+    bots: [{ kind: "greedy", name: "Golo" }], watchers: [bea.view.you.pub] } });
+  const v = await call(deps, { op: "start", token: a.token });
+  assert.deepEqual(v.seats.map((s: any) => s.name), ["andrea", "Cleo", "Golo"]);
+  const watching = await call(deps, { op: "view", token: bea.token });
+  assert.equal(watching.me, -1, "Bea watches");
+  void cleo;
+});

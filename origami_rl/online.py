@@ -95,10 +95,11 @@ def action_from(data: dict):
         return None
 
 
-def room_config(settings, people: int) -> dict:
+def room_config(settings, people: int, watchers=()) -> dict:
     """The start screen's choices as the room's settings: its deck, Characters and
-    Objectives, and its opponent seats as computer players (after the `people` in the
-    room: with 3 players set and 2 people, 1 computer player)."""
+    Objectives, and its opponent seats as computer players (after the `people` who play:
+    with 3 players set and 2 people, 1 computer player). `watchers`: the people in the
+    room left out of the game (their ids): they watch."""
     if any(settings.customised(key) for key in FAMILY_KEYS):
         raise ValueError(t("online_no_custom"))
     bots = []
@@ -113,7 +114,7 @@ def room_config(settings, people: int) -> dict:
             "characters": sorted(settings.characters), "bots": bots,
             "objectives": bool(settings.objectives),
             "objectivePool": sorted(settings.objective_pool),
-            "objectiveCount": settings.objective_count}
+            "objectiveCount": settings.objective_count, "watchers": sorted(watchers)}
 
 
 class Connection:

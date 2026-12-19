@@ -306,7 +306,7 @@ def main() -> None:
 
     online = OnlineScreen(canvas, settings, back=lambda: set_mode("setup"), play=play_online,
                           show_room=lambda: set_mode("online"),
-                          profile_file=PROJECT / ".online_profile.json")
+                          profile_file=PROJECT / ".online_profile.json", images=screen.images)
     online.on_action = on_action
 
     def open_online():
