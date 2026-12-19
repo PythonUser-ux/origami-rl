@@ -318,6 +318,19 @@ test("the waiting room's chat: limits against spam, admins delete and mute", asy
   await call(deps, { op: "say", token: bea.token, text: "grazie" });
 });
 
+test("a chat message is gone after 24 hours", async () => {
+  const { deps, clock } = memoryDeps();
+  const bea = await call(deps, { op: "join", name: "Bea" });
+  let v = await call(deps, { op: "say", token: bea.token, text: "ieri" });
+  assert.equal(v.chat[0].at, clock.now, "each message keeps when it was written");
+  clock.now += 23 * 3_600_000;
+  v = await call(deps, { op: "say", token: bea.token, text: "oggi" });
+  assert.deepEqual(v.chat.map((m: any) => m.text), ["ieri", "oggi"]);
+  clock.now += 2 * 3_600_000;                                   // "ieri" is now 25 hours old
+  v = await call(deps, { op: "view", token: bea.token });
+  assert.deepEqual(v.chat.map((m: any) => m.text), ["oggi"]);
+});
+
 test("a Draw Line card clicked on your turn: Draw and Take in one request", async () => {
   const { deps } = memoryDeps();
   const a = await call(deps, { op: "join", name: "andrea", ...ADMIN });

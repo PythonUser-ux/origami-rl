@@ -300,6 +300,13 @@ def test_people_in_the_room_are_opponents_unless_left_out(tmp_path):
     assert s.seat_opponents() == ["random", "greedy"] and s.players == 3
 
 
+def test_a_chat_message_shows_its_day_and_time():
+    from datetime import datetime
+    from origami_rl.gui_online import chat_time
+    at = datetime(2026, 12, 19, 14, 5).timestamp() * 1000      # (your own time zone)
+    assert chat_time(at) == "19/12 14:05"
+
+
 def test_the_room_has_a_chat(tmp_path):
     pygame.init()
     pygame.display.set_mode((1440, 900))
@@ -312,7 +319,7 @@ def test_the_room_has_a_chat(tmp_path):
                    "people": [{"pub": p, "name": p, "color": "#22c55e", "admin": p == "ann",
                                "online": True, "seated": False, "muted": False} for p in ("ann", "bob")],
                    "chat": [{"id": 7, "pub": "bob", "name": "bob", "color": "#ef4444",
-                             "text": "ciao!", "at": 0}]}
+                             "text": "ciao!", "at": 1_766_150_700_000}]}
     screen.draw((0, 0))
     box = next(b for b in screen.buttons if b.rect.topleft == (200, 716))
     screen.click(box.rect.center)                    # the box takes the keyboard

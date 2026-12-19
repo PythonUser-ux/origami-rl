@@ -174,6 +174,12 @@ const CHAT_GAP_MS = 1_000;           // at least this long between two messages 
 const CHAT_BURST = 5;                // ...and at most this many
 const CHAT_BURST_MS = 15_000;        // ...in this long
 const CHAT_REPEAT_MS = 60_000;       // the same message again within this: refused
+export const CHAT_TTL_MS = 24 * 60 * 60_000;   // a message is gone after a day
+
+/** The messages less than a day old. */
+function freshChat(room: Room, now: number): ChatMessage[] {
+  return (room.chat ?? []).filter((m) => now - m.at < CHAT_TTL_MS);
+}
 const LINK = /(https?:\/\/|www\.|\b[a-z0-9-]+\.(com|net|org|it|io|ly|gg|xyz|ru|info)\b)/i;
 
 /** A message as it may be shown: no invisible characters, spaces tidied, at most CHAT_MAX
@@ -512,7 +518,7 @@ export async function handle(deps: Deps, id: string, body: Record<string, any>) 
         const said = (me.said ?? []).filter((at) => now - at < CHAT_BURST_MS);
         if (said.length && now - said[said.length - 1] < CHAT_GAP_MS) throw new RoomError(429, "slow_down");
         if (said.length >= CHAT_BURST) throw new RoomError(429, "slow_down");
-        const chat = room.chat ?? [];
+        const chat = freshChat(room, now);
         const mine = [...chat].reverse().find((m) => m.pub === me!.pub);
         if (mine && mine.text.toLowerCase() === text.toLowerCase() && now - mine.at < CHAT_REPEAT_MS) {
           throw new RoomError(409, "repeated");
@@ -746,7 +752,7 @@ export function view(room: Room, person: Person | null, now: number, catalog: un
       seated: room.seats.some((s) => s.pub === p.pub),
     })),
     config: room.config, catalog, colors: COLORS,
-    chat: (room.chat ?? []).map(({ id, pub, name, color, text, at }) => ({ id, pub, name, color, text, at })),
+    chat: freshChat(room, now).map(({ id, pub, name, color, text, at }) => ({ id, pub, name, color, text, at })),
     seats: room.seats.map((s, i) => {
       const p = s.pub ? room.people[s.pub] : undefined;
       return { name: s.name, aiName: s.aiName, kind: s.kind, ai: s.ai, me: i === me, color: p?.color ?? s.color ?? BOT_COLOR,

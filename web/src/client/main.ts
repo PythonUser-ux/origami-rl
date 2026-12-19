@@ -488,11 +488,17 @@ function chatLog() {
   const admin = !!view.you?.admin;
   const log = h("div", { class: "chat-log", id: "chat-log", "aria-live": "polite" },
     ...(view.chat ?? []).map((m: Any) => h("div", { class: "chat-msg" },
-      dot(m.color), h("b", {}, `${m.name}: `), h("span", {}, m.text),
+      h("span", { class: "chat-time" }, chatTime(m.at)), dot(m.color), h("b", {}, `${m.name}: `), h("span", {}, m.text),
       admin ? h("button", { type: "button", class: "chat-x", title: t("delete"), "aria-label": t("delete"),
         onclick: () => act({ op: "unsay", id: m.id }) }, "×") : null)));
   requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });   // the newest at the bottom
   return log;
+}
+
+/** When a message was written, in your own time: day/month hh:mm. */
+function chatTime(at: number): string {
+  const d = new Date(at), two = (n: number) => String(n).padStart(2, "0");
+  return `${two(d.getDate())}/${two(d.getMonth() + 1)} ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
 function refreshChat() {

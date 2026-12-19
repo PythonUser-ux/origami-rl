@@ -14,6 +14,7 @@ update() every frame, in both modes.
 """
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pygame
@@ -30,6 +31,12 @@ GAME_TAGS = ("act", "undo", "look", "close_look", "bot", "rename")
 CHAT_MAX = 200          # (the server's limit too)
 CHAT_SHOWN = 9          # messages in sight
 RED = (230, 90, 80)
+
+
+def chat_time(at: int) -> str:
+    """When a message was written (the server gives ms since 1970), in your own time:
+    day/month hh:mm, e.g. 19/12 14:05."""
+    return datetime.fromtimestamp(at / 1000).strftime("%d/%m %H:%M")
 
 
 def _rgb(color: str) -> tuple:
@@ -399,14 +406,17 @@ class OnlineScreen:
         pygame.draw.rect(self.surface, (16, 70, 45), log, border_radius=10)
         for i, m in enumerate((v.get("chat") or [])[-CHAT_SHOWN:]):
             y = log.y + 8 + i * 26
-            pygame.draw.circle(self.surface, _rgb(m["color"]), (log.x + 14, y + 10), 6)
+            when = self.small.render(chat_time(m["at"]), True, GREY)
+            self.surface.blit(when, (log.x + 8, y + 1))
+            x = log.x + 16 + when.get_width()             # (the dot and the name after the time)
+            pygame.draw.circle(self.surface, _rgb(m["color"]), (x + 6, y + 10), 6)
             name = self.small.render(m["name"] + ":", True, WHITE)
-            self.surface.blit(name, (log.x + 26, y + 1))
-            room = width - 50 - name.get_width() - (24 if admin else 0)
+            self.surface.blit(name, (x + 18, y + 1))
+            room = log.right - (x + 24 + name.get_width()) - 12 - (24 if admin else 0)
             text = m["text"]
             while text and self.small.size(text)[0] > room:
                 text = text[:-2] + "…"
-            self.text(text, (log.x + 32 + name.get_width(), y + 1), self.small, (220, 235, 225))
+            self.text(text, (x + 24 + name.get_width(), y + 1), self.small, (220, 235, 225))
             if admin:
                 rect = pygame.Rect(log.right - 28, y, 22, 22)
                 self.text("×", (rect.x + 5, rect.y - 2), self.font,
