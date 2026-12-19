@@ -135,6 +135,16 @@ def test_a_general_ai_is_tested_against_the_specialists_of_its_pool(tmp_path):
         run.run()
         assert run.status == "done", run.status
         assert set(run.tests[-1][1]) == {lab.SPECIALISTS, "greedy"}
+        # ...and each specialist apart (on one core and on two), for the chart
+        update, rate = run.tests[-1][0], run.tests[-1][1][lab.SPECIALISTS]
+        (u, each), (_, each_margin) = run.specialist_tests[-1], run.specialist_margins[-1]
+        assert u == update and set(each) == set(each_margin) == {m["id"] for m in found}
+        seeds = range(lab.TEST_SEED, lab.TEST_SEED + TINY.eval_games)   # game -> seed % 2
+        played = [sum(seed % 2 == k for seed in seeds) for k in range(2)]
+        together = sum(n * each[m["id"]] for n, m in zip(played, found)) / sum(played)
+        assert abs(together - rate) < 1e-9   # the same games, only counted apart
+        saved = lab.find_model(run.meta["id"], tmp_path)
+        assert [tuple(r) for r in saved["specialist_tests"]][-1][0] == update
     # an ordinary AI cannot use them
     bad = lab.TrainingRun(SEA, replace(TINY, tests=(lab.SPECIALISTS,)), folder=tmp_path,
                           workers=1)

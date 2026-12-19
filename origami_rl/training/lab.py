@@ -382,6 +382,9 @@ class TrainingRun:
         # The same, in points: mine minus the best opponent's, averaged over the games
         self.curve_margin: list[tuple[int, float]] = []   # practice games
         self.margins: list[tuple[int, dict]] = []         # tests: {opponent: margin}
+        # The Specialists test, each specialist apart: {its id: share won / margin}
+        self.specialist_tests: list[tuple[int, dict]] = []
+        self.specialist_margins: list[tuple[int, dict]] = []
         self.best_margins: dict | None = None
         self.best: dict | None = None
         self.best_update = 0
@@ -515,6 +518,8 @@ class TrainingRun:
         self.curve, self.tests = pairs(meta["curve"]), pairs(meta["tests"])
         self.curve_margin = pairs(meta.get("curve_margin", []))
         self.margins = pairs(meta.get("margins", []))
+        self.specialist_tests = pairs(meta.get("specialist_tests", []))
+        self.specialist_margins = pairs(meta.get("specialist_margins", []))
         self.best, self.best_update = meta["best"], meta["best_update"]
         self.best_margins = meta.get("best_margins")
         self.update = self.start_update = meta["updates_done"]
@@ -615,6 +620,10 @@ class TrainingRun:
         margins = {kind: margin for kind, (_, margin) in both.items()}
         self.margins.append((self.update, margins))
         self.tests.append((self.update, result))
+        split = getattr(self.games, "last_split", None) if SPECIALISTS in both else None
+        if split:   # (kept apart from the tests: "best" is judged on the tests only)
+            self.specialist_tests.append((self.update, {i: r for i, (r, _) in split.items()}))
+            self.specialist_margins.append((self.update, {i: m for i, (_, m) in split.items()}))
         if better_than(result, self.best):
             self.best, self.best_update, self.best_margins = result, self.update, margins
             self._save(network)
@@ -653,7 +662,8 @@ class TrainingRun:
                     curve=self.curve, tests=self.tests,
                     seconds=round(self.earlier_seconds + self.elapsed),
                     curve_margin=self.curve_margin, margins=self.margins,
-                    best_margins=self.best_margins)
+                    best_margins=self.best_margins, specialist_tests=self.specialist_tests,
+                    specialist_margins=self.specialist_margins)
         meta.setdefault("evaluations", [])
         path = self.folder / f"{meta['id']}.json"
         if path.exists():  # keep a name or a re-test given in the Lab while training

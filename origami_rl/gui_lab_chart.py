@@ -7,15 +7,19 @@ import time
 import pygame
 
 from origami_rl.i18n import t
-from origami_rl.training.lab import BASELINES, START, trained_on, find_model, is_universal
+from origami_rl.training.lab import (
+    BASELINES, SPECIALISTS, START, trained_on, find_model, is_universal,
+)
 from origami_rl.gui_lab_common import (
     AQUA, BUTTON_ON, CHART, CHART_PANEL, GRID, PANEL, TEXT, TEXT_2, nice_limit,
-    opponent_label, series_colors, session_details, wrap_text,
+    duration, opponent_label, series_colors, session_details, wrap_text,
 )
 
 
 class ChartMixin:
     """The learning curve's part of LabScreen: chart, axes, legend, hover readout."""
+
+    split_specialists = False   # the Specialists test: one line, or one per specialist
 
     def _curve_data(self):
         """(practice curve, tests, settings, title) of the run or of the shown saved AI,
@@ -25,13 +29,35 @@ class ChartMixin:
             m = self.shown
             curve = m.get("curve_margin", []) if margin else m["curve"]
             tests = m.get("margins", []) if margin else m["tests"]
-            return curve, [(u, r) for u, r in tests], m["settings"], m["name"]
+            split = m.get("specialist_margins" if margin else "specialist_tests", [])
+            return (curve, self._apart([(u, r) for u, r in tests], split), m["settings"],
+                    m["name"])
         if self.run is not None:
             r = self.run
+            split = getattr(r, "specialist_margins" if margin else "specialist_tests", [])
             return (list(r.curve_margin if margin else r.curve),
-                    list(r.margins if margin else r.tests),
+                    self._apart(list(r.margins if margin else r.tests), split),
                     dict(vars(r.settings), updates=r.target), None)
         return [], [], None, None
+
+    def _apart(self, tests, split) -> list:
+        """With "Split Specialists" on: each test's Specialists result replaced by one
+        result per specialist ("specialist:<id>"), where the test recorded them (tests
+        made before this was recorded keep their single line)."""
+        self.has_specialists = any(SPECIALISTS in r for _, r in tests)
+        if not self.split_specialists or not split:
+            return tests
+        each = {u: parts for u, parts in split}
+        out = []
+        for u, r in tests:
+            if SPECIALISTS in r and each.get(u):
+                r = {k: v for k, v in r.items() if k != SPECIALISTS}
+                r.update({f"specialist:{i}": v for i, v in each[u].items()})
+            out.append((u, r))
+        return out
+
+    def _toggle_split(self) -> None:
+        self.split_specialists = not self.split_specialists
 
     def _sessions(self) -> list[dict]:
         """The training sessions of what the chart shows (the first training, then each
@@ -312,10 +338,16 @@ class ChartMixin:
                     self._open_axes, hover,
                     color=BUTTON_ON if self.axes_panel
                     or self.x_range or self.y_range[self.metric] else None)
-        if self._busy() and self.run is not None:   # back to the AI being trained
+        busy = self._busy() and self.run is not None
+        if busy:   # back to the AI being trained
             self.button(t("lab_show"), (area.right - 200, plot.bottom + 28, 95, 28),
                         self._show_training, hover,
                         color=BUTTON_ON if self._showing_training() else None)
+        if getattr(self, "has_specialists", False):   # one line, or one per specialist
+            right = area.right - (210 if busy else 105)
+            self.button(t("lab_split_specialists"), (right - 150, plot.bottom + 28, 150, 28),
+                        self._toggle_split, hover,
+                        color=BUTTON_ON if self.split_specialists else None)
 
         # Legend (top) - identity never by colour alone: names next to the marks
         players = self._chart_players()   # (for the chance line: that AI's games)
@@ -374,15 +406,20 @@ class ChartMixin:
         # (two lines, left of the Axes / Show buttons; while pointing at the chart it takes
         # the place of the margin's caption)
         if self.hover_info:
-            room = area.right - (210 if self._busy() else 110) - area.x
+            room = (area.right - (210 if self._busy() else 110) - area.x
+                    - (160 if getattr(self, "has_specialists", False) else 0))
             for i, line in enumerate(self._wrap(self.hover_info, room, 2)):
                 self.text(line, (area.x, plot.bottom + 30 + i * 22), self.small, TEXT_2)
         elif margin:  # what the margin means (the win % needs no explaining)
             self.text(t("lab_caption_margin"), (area.x, plot.bottom + 30), self.small, TEXT_2)
         status = self._status_line(name, settings).split("\n")
         for i, line in enumerate(status):
-            self.text(self._fit(line, CHART.right - 135 - area.x), (area.x, plot.bottom + 74 + i * 22),
+            self.text(self._fit(line, CHART.right - 175 - area.x), (area.x, plot.bottom + 74 + i * 22),
                       self.small, TEXT)
+        run = self.run
+        if run is not None and run.status == "running":   # the time so far: bottom right
+            label = self.small.render(t("lab_elapsed", time=duration(run.elapsed)), True, TEXT_2)
+            self.surface.blit(label, label.get_rect(topright=(area.right, plot.bottom + 74)))
         if self.shown is not None:  # the conditions this saved AI was trained for
             self.text(self._fit(self._conditions_line(self.shown), CHART.right - 135 - area.x),
                       (area.x, plot.bottom + 74 + len(status) * 22), self.small, TEXT)

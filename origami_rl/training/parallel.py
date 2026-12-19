@@ -164,22 +164,33 @@ class Worker:
         return wins, margin
 
 
-    def _test_specialists(self, seeds: list[int]) -> tuple[int, int]:
+    def _test_specialists(self, seeds: list[int]) -> tuple[int, int, dict]:
         """A general AI against the specialists: each game (by its seed) is one of the
-        pool's conditions that has a saved AI, played against that AI."""
+        pool's conditions that has a saved AI, played against that AI. Also each
+        specialist's own share: {its id: [games, wins, total margin]}."""
         from origami_rl.training.lab import load_agent, specialists
         if not hasattr(self, "specialist_envs"):
+            metas = specialists(self.pool or [], self.folder)
+            self.specialist_ids = [meta["id"] for meta in metas]
             self.specialist_envs = [
                 OrigamiEnv(meta["variant"], num_players=meta["players"],
                            opponent=load_agent(meta, self.folder), memory=self.memory,
                            universal=True)
-                for meta in specialists(self.pool or [], self.folder)]
+                for meta in metas]
         wins = margin = 0
+        each: dict = {}
         for seed in seeds:
-            env = self.specialist_envs[seed % len(self.specialist_envs)]
-            wins += evaluate(self.best_play, env, 1, seed=seed)["wins"]
-            margin += env.point_margin()
-        return wins, margin
+            which = seed % len(self.specialist_envs)
+            env = self.specialist_envs[which]
+            won = evaluate(self.best_play, env, 1, seed=seed)["wins"]
+            points = env.point_margin()
+            wins += won
+            margin += points
+            games = each.setdefault(self.specialist_ids[which], [0, 0, 0.0])
+            games[0] += 1
+            games[1] += won
+            games[2] += points
+        return wins, margin, each
 
 
 # Inside a worker process there is exactly one Worker, kept in this variable.
@@ -258,8 +269,18 @@ class GamePool:
         """(share of games won, average point margin) against `kind`, one game per seed
         (`opponent`: the weights for kind "start")."""
         groups = self._run(_test, network.state_dict(), kind, opponent, seeds=seeds)
-        wins = sum(w for w, _ in groups)
-        margin = sum(m for _, m in groups)
+        wins = sum(group[0] for group in groups)
+        margin = sum(group[1] for group in groups)
+        # Specialists: each one's games apart too, {id: (share won, average margin)}
+        each: dict = {}
+        for group in groups:
+            for model_id, (n, w, m) in (group[2] if len(group) > 2 else {}).items():
+                total = each.setdefault(model_id, [0, 0, 0.0])
+                total[0] += n
+                total[1] += w
+                total[2] += m
+        if each:   # (only the Specialists test sets it: the other tests leave it alone)
+            self.last_split = {i: (w / n, m / n) for i, (n, w, m) in each.items() if n}
         return wins / len(seeds), margin / len(seeds)
 
     @property

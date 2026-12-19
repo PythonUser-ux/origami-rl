@@ -1092,6 +1092,42 @@ def test_the_menus_and_the_ai_list_follow_the_training(screen, tmp_path, monkeyp
     page.follow_training()                        # a mix: no single deck to set
     assert main.players == 2
     assert [m["id"] for m in page.models()] == ["m2", "m3"]
-    page.run.status, page.run.active = "done", False   # over: the Lab's own conditions again
+    page.use_conditions(main.copy())              # you choose others (as Lab.enter does)
+    assert [m["id"] for m in page.models()] == ["m3"]   # ...yours win: Sea + Sky, 2
+    page.run.status, page.run.active = "done", False   # over: the Lab's own conditions
     page.follow_training()
-    assert [m["id"] for m in page.models()] == ["m1"]
+    assert [m["id"] for m in page.models()] == ["m3"]
+
+
+def test_the_chart_can_show_each_specialist_apart(screen, tmp_path, monkeypatch):
+    """"Split Specialists": the Specialists line becomes one line per specialist, where
+    the tests recorded them (older tests keep their single line)."""
+    from origami_rl.gui_lab import LabScreen
+    from origami_rl.gui_lab_common import opponent_label
+    from origami_rl.gui_setup import Settings
+    from origami_rl.training import lab
+    monkeypatch.setattr(lab, "MODELS", tmp_path)
+    page = LabScreen(screen.surface, Settings(), back=lambda: None)
+    from dataclasses import asdict
+    page.shown = {"id": "g", "name": "GEN", "settings": dict(asdict(lab.Settings()), updates=20),
+                  "curve": [(1, 0.5)],
+                  "variant": lab.UNIVERSAL_VARIANT, "universal": True, "players": 2,
+                  "characters": [], "sessions": [],
+                  "tests": [(0, {"greedy": 0.3, lab.SPECIALISTS: 0.2}),
+                            (10, {"greedy": 0.6, lab.SPECIALISTS: 0.5})],
+                  "specialist_tests": [(10, {"a": 0.4, "b": 0.6})]}
+    _, tests, _, _ = page._curve_data()
+    assert tests[1][1] == {"greedy": 0.6, lab.SPECIALISTS: 0.5}    # together (the default)
+    page.draw((0, 0))
+    assert any(b[1] == page._toggle_split for b in page.buttons)   # the switch is there
+    page._toggle_split()
+    _, tests, _, _ = page._curve_data()
+    assert tests[0][1] == {"greedy": 0.3, lab.SPECIALISTS: 0.2}    # (not recorded apart)
+    assert tests[1][1] == {"greedy": 0.6, "specialist:a": 0.4, "specialist:b": 0.6}
+    page.draw((0, 0))
+    assert opponent_label("specialist:a").endswith("(specialist)")
+
+
+def test_times_are_easy_to_read():
+    from origami_rl.gui_lab_common import duration
+    assert [duration(s) for s in (45, 754, 18835)] == ["45s", "12m34s", "5h13m55s"]

@@ -202,14 +202,17 @@ def draw_clock_icon(surface, center) -> None:
 
 
 def opponent_label(kind: str) -> str:
-    """The name of a test or practice opponent, for texts and the legend."""
+    """The name of a test or practice opponent, for texts and the legend
+    ("specialist:<id>": one specialist of the Specialists test, shown apart)."""
+    if kind.startswith("specialist:"):
+        return t("opponent_one_specialist", name=practice_label("ai:" + kind.split(":", 1)[1]))
     return practice_label(kind)
 
 
 def series_colors(kinds) -> dict:
     """Colour per test opponent. It follows the opponent, never its position: Random is
     always blue and Greedy always orange; saved AIs take slots 4-7 in their order."""
-    ais = [k for k in kinds if k.startswith("ai:")]
+    ais = [k for k in kinds if k.startswith(("ai:", "specialist:"))]
     fixed = {"random": BLUE, "greedy": ORANGE, START: START_GREY, SPECIALISTS: SPECIALIST_RED}
     return {k: fixed.get(k) or AI_SLOTS[ais.index(k) % len(AI_SLOTS)] for k in kinds}
 
@@ -259,7 +262,10 @@ def draw_back_icon(surface, center, color=TEXT) -> None:
 
 
 def duration(seconds: float) -> str:
+    """45 -> "45s", 754 -> "12m34s", 18835 -> "5h13m55s"."""
     seconds = int(seconds)
+    if seconds >= 3600:
+        return f"{seconds // 3600}h{seconds // 60 % 60:02d}m{seconds % 60:02d}s"
     return f"{seconds // 60}m{seconds % 60:02d}s" if seconds >= 60 else f"{seconds}s"
 
 

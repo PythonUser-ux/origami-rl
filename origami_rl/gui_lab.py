@@ -126,6 +126,7 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
         self.title = pygame.font.SysFont("arial", 34, bold=True)
         self._models = (None, 0, [])
         self._followed = None            # the training conditions last copied to the screens
+        self._conditions_then = None     # the Lab's conditions when that happened
         # Your own settings, while those of a saved AI are shown for Continue (None: none)
         self._own_tests: TrainSettings | None = None
         self._gray_after: list = []   # (first button, rect) of rows to gray out
@@ -203,9 +204,13 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
 
     def models(self) -> list[dict]:
         """Saved AIs for the current conditions (re-read when something may have changed).
-        While an AI trains: those trained for ITS conditions, whatever the Lab's are. A mix
-        of conditions (one AI for all): every AI trained on at least one of them."""
-        conditions = self.training_conditions() or self.game_settings.conditions()
+        A training sets the Lab's conditions to its own (follow_training). A mix of
+        conditions (one AI for all) cannot be set there: until you choose other conditions
+        the list shows every AI trained on at least one of the mix's."""
+        conditions = self.game_settings.conditions()
+        training = self.training_conditions()
+        if isinstance(training, Mixed) and conditions == self._conditions_then:
+            conditions = training
         key = (conditions, len(self.run.tests) if self.run else 0, self.run and self.run.status,
                len(self.testing))
         if self._models[0] != key:
@@ -237,6 +242,7 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
             for settings in {id(s): s for s in (self.main_settings, self.game_settings)}.values():
                 settings.load_conditions(conditions.variant, conditions.players,
                                          conditions.characters)
+        self._conditions_then = self.game_settings.conditions()   # changed later: yours win
         self._forget_models()
 
     def _forget_models(self):
@@ -574,12 +580,11 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
             seconds = time_left(run) if getattr(run, "update_seconds", None) else None
             if seconds is not None:   # (outliers left out: see lab.typical_mean)
                 line = t("lab_status_running", u=run.update, total=run.target,
-                         time=duration(run.elapsed), left=self._about(seconds))
+                         left=self._about(seconds))   # (the time so far: bottom right)
                 if not getattr(run, "testing", False):   # (during a test: "Testing...")
                     line += t("lab_next_test", left=self._about(time_to_next_test(run)))
             else:                               # no update finished yet: nothing to go by
-                line = t("lab_status_running_start", u=run.update, total=run.target,
-                         time=duration(run.elapsed))
+                line = t("lab_status_running_start", u=run.update, total=run.target)
             games = getattr(run, "games", None)
             if getattr(run, "testing", False):  # a test, not this update's games
                 line += "\n" + t("lab_status_testing")
