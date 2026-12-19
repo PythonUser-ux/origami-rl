@@ -315,12 +315,19 @@ def make_baseline(kind: str, variant: str):
     return GreedyAgent(variant) if kind == "greedy" else RandomAgent()
 
 
+def can_play(conditions: Conditions, meta: dict) -> bool:
+    """Can this saved AI sit at a table with these conditions? An ordinary AI: only its
+    own (its inputs and moves are laid out for that deck). A general AI: any (one layout
+    for every game), even a deck it never practised: then it plays it, untrained."""
+    return is_universal(meta) or conditions.matches(meta)
+
+
 def practice_opponent(practice: str, conditions: Conditions, folder: Path | None = None):
     """The saved AI named by practice = "ai:<id>", checked against the conditions."""
     meta = find_model(practice[3:], folder)
     if meta is None:
         raise ValueError("the practice AI no longer exists")
-    if not conditions.matches(meta):
+    if not can_play(conditions, meta):
         raise ValueError(f"{meta['name']} was trained for other conditions")
     return load_agent(meta, folder)
 
@@ -502,7 +509,7 @@ class TrainingRun:
         meta = copy.deepcopy(find_model(meta["id"], self.folder))  # the file as it is now
         if meta is None:
             raise ValueError("that AI no longer exists")
-        if not self.conditions.matches(meta):
+        if not can_play(self.conditions, meta):   # (a general AI: it learns this one too)
             raise ValueError(f"{meta['name']} was trained for other conditions")
         last = self.folder / f"{meta['id']}.last.pt"
         if last.exists():   # where it stopped: the network AND the optimizer's memory

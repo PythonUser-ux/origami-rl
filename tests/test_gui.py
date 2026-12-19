@@ -1131,3 +1131,30 @@ def test_the_chart_can_show_each_specialist_apart(screen, tmp_path, monkeypatch)
 def test_times_are_easy_to_read():
     from origami_rl.gui_lab_common import duration
     assert [duration(s) for s in (45, 754, 18835)] == ["45s", "12m34s", "5h13m55s"]
+
+
+def test_general_ais_are_listed_for_any_deck(screen, tmp_path, monkeypatch):
+    """A general AI can play any deck: the Lab lists it for every conditions (marked
+    "not practised here" where it never practised), and it can practise, test or be
+    continued there. Ordinary AIs: only for their own."""
+    import json
+    from origami_rl.gui_lab import LabScreen
+    from origami_rl.gui_setup import Settings
+    from origami_rl.training import lab
+    from origami_rl.training.lab import Conditions, can_play, family_deck
+    monkeypatch.setattr(lab, "MODELS", tmp_path)
+    pair = family_deck(["sea", "sky"])
+    metas = [{"id": "g", "name": "GEN", "variant": lab.UNIVERSAL_VARIANT, "universal": True,
+              "players": 2, "characters": [], "sessions": [{"pool": [[pair, 2]]}]},
+             {"id": "o", "name": "Pair AI", "variant": pair, "players": 2, "characters": []}]
+    for meta in metas:
+        (tmp_path / f"{meta['id']}.json").write_text(json.dumps(meta))
+        (tmp_path / f"{meta['id']}.pt").write_bytes(b"")
+    page = LabScreen(screen.surface, Settings(players=2), back=lambda: None)
+    page.enter()                                   # the start screen's deck (not the pair)
+    assert [m["id"] for m in page.models()] == ["g"]
+    assert can_play(page.game_settings.conditions(), metas[0])
+    assert not page.game_settings.conditions().matches(metas[0])   # (not practised here)
+    assert not can_play(page.game_settings.conditions(), metas[1])
+    assert can_play(Conditions(pair, 2), metas[1])
+    page.draw((0, 0))                              # its row, with the "not practised" mark

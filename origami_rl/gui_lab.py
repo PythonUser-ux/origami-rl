@@ -28,7 +28,8 @@ from origami_rl.training.lab import (
     TrainingSeries, architecture, remembers, BASELINES, MAX_NAME,
     Settings as TrainSettings, TrainingRun, time_left, time_to_next_test, clone_model,
     delete_model,
-    is_universal, matching_models, rename_model, Mixed, list_models, pool_of, trained_on,
+    is_universal, rename_model, Mixed, list_models, pool_of, trained_on,
+    can_play,
 )
 from origami_rl.gui_lab_common import (
     BLUE, BUTTON, BUTTON_HOVER, BUTTON_ON, CHART, CHART_PANEL, CHOICES, DANGER,
@@ -217,8 +218,8 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
             if isinstance(conditions, Mixed):
                 pool = set(pool_of(conditions))
                 found = [m for m in list_models() if pool & set(trained_on(m))]
-            else:
-                found = matching_models(conditions)
+            else:   # ...and every general AI: it can play any deck (marked if untrained)
+                found = [m for m in list_models() if can_play(conditions, m)]
             self._models = (key, 0, found)
         return self._models[2]
 
@@ -377,8 +378,8 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
     def _close_conditions(self) -> None:
         self.editing_conditions = False
         self.conditions_page.editing = None
-        self.shown = None if self.shown is None or not self.game_settings.conditions().matches(
-            self.shown) else self.shown
+        self.shown = None if self.shown is None or not can_play(
+            self.game_settings.conditions(), self.shown) else self.shown
         if self.shown is None:
             self._restore_own_tests()
         self._forget_models()
@@ -727,6 +728,8 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
                     results=results_text(best, meta.get("best_margins")))
         if is_universal(meta):
             details = t("lab_general_tag") + " · " + details
+            if not self.game_settings.conditions().matches(meta):   # never practised it
+                details = t("lab_not_practised") + " · " + details
         left = rect.right + 12
         self.text(self._fit(details, end - left), (left, y + 3), self.small)
 
