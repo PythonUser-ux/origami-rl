@@ -26,3 +26,4 @@ web/pages/
 
 node_modules/
 .lab_settings.json
+.online_profile.json   # your online nickname and room pass (secret)

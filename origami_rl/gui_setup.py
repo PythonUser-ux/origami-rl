@@ -294,6 +294,7 @@ class SetupScreen:
         self.huge = pygame.font.SysFont("arial", 56, bold=True)
         self.open_lab = None        # function: called by the Lab button (set by the window)
         self.start_tutorial = None  # function: the Tutorial button (set by the window)
+        self.open_online = None     # function: the Multiplayer button (set by the window)
         self.refresh = None         # function: called by the Refresh button (set by the window)
         self.window_switch = None   # (function, is_fullscreen function): the window button
         # The Lab uses this screen too, for ITS conditions: then only the deck, the players
@@ -596,6 +597,8 @@ class SetupScreen:
             draw_potion_icon(self.surface, (890, 815))
         if self.start_tutorial is not None:
             self.button(t("setup_tutorial"), (1100, 790, 200, 50), self.start_tutorial, hover_pos)
+        if self.open_online is not None:     # play in the website's room (gui_online.py)
+            self.button(t("setup_online"), (935, 790, 150, 50), self.open_online, hover_pos)
         if self.images is not None:
             self.button(t("setup_show_cards"), (380, 790, 200, 50), self.open_cards, hover_pos)
         self.button(t("setup_sounds"), (140, 790, 200, 50), self.open_sounds, hover_pos)

@@ -1,0 +1,230 @@
+"""Tests for origami_rl/online.py and gui_online.py: the game window as a client of the
+web version's room. The server is played here by small functions (no internet); a whole
+game against the real server was played by hand (web/dev-server.ts on another port)."""
+
+import os
+import time
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+
+import pygame
+import pytest
+
+from origami_rl.engine.rules import PlayCard, StartDraw, Take
+from origami_rl.env.actions import ActionTable
+from origami_rl.gui_controller import YOU, DrawTake
+from origami_rl.gui_setup import Settings
+from origami_rl.online import Connection, OnlineGame, action_from, card, room_config
+
+VARIANT = "sea_x3"
+TABLE = ActionTable(VARIANT)
+
+
+def game_view(me=1, decider=1, legal=(), hand=("Granchio", "Delfino"), log=(), frames=(),
+              line=("Pesciolino", "Calamaro"), deal=7, winners=None, decision="main"):
+    """A view as rooms.ts sends it: 3 seats, you in seat `me`."""
+    players = []
+    for i in range(3):
+        players.append({"hand": list(hand) if i == me else None, "handSize": 2 + i,
+                        "collections": [["Squalo"] if i == 2 else [], []],
+                        "score": 0, "handLimit": 8, "objective": None})
+    return {
+        "phase": "playing" if winners is None else "over", "me": me,
+        "you": {"pub": "p", "name": "Ann", "color": "#22c55e", "admin": True},
+        "people": [], "log": list(log), "frames": list(frames),
+        "seats": [{"name": "Bob", "kind": "human"}, {"name": "Ann", "kind": "human"},
+                  {"name": "", "kind": "greedy"}],
+        "game": {"variant": VARIANT, "current": decider, "decider": decider, "starting": 0,
+                 "deck": 30, "rice": 0, "runouts": 0, "turnsLeft": None, "triggerTurn": False,
+                 "line": list(line), "discard": [], "characters": [], "pool": [],
+                 "inPlay": None, "players": players, "canUndo": False, "objectives": [],
+                 "decision": {"kind": decision, "card": None} if decider == me else None,
+                 "legal": [{"n": TABLE.encode(a)} for a in legal], "deal": {"id": deal},
+                 "peek": None, "winners": winners},
+    }
+
+
+class FakeNet(Connection):
+    """Records what is sent instead of sending it."""
+
+    def __init__(self):
+        super().__init__("http://test")
+        self.sent = []
+
+    def send(self, op, tag=None, **fields):
+        self.sent.append((op, fields))
+
+
+def test_cards_and_moves_from_the_server():
+    assert card("Gatto") is None or card("Granchio").name == "Granchio"
+    assert card({"name": "Granchio", "folds": 2}).name == "Granchio"   # (the log's whole cards)
+    assert action_from({"t": "Take", "card": {"name": "Granchio"}}) == Take(card("Granchio"))
+    assert action_from({"t": "StartDraw"}) == StartDraw()
+    assert action_from({"t": "Give", "card": None}) is None             # passed face down
+    assert action_from({"t": "Look", "target": 2}) is None
+
+
+def test_you_sit_at_the_bottom_whatever_your_seat():
+    game = OnlineGame(FakeNet(), game_view(me=1))
+    s = game.state
+    assert [c.name for c in s.players[YOU].hand] == ["Granchio", "Delfino"]
+    # the table's seat 1 is the server's seat 2 (Greedy, with Squalo); seat 2 is Bob
+    assert [c.name for c in s.players[1].collections[0]] == ["Squalo"]
+    assert len(s.players[1].hand) == 4 and len(s.players[2].hand) == 2   # (backs: hidden)
+    assert game.name(2) == "Bob" and game.name(1) == "Greedy"
+    assert s.starting_player == 2                                         # server seat 0
+
+
+def test_your_choices_are_sent_as_action_numbers():
+    take = Take(card("Pesciolino"))
+    net = FakeNet()
+    game = OnlineGame(net, game_view(legal=[StartDraw(), PlayCard(card("Granchio"))]))
+    assert game.waiting_for_you() and StartDraw() in game.legal()
+    game.choose(StartDraw())
+    assert net.sent[-1] == ("act", {"action": TABLE.encode(StartDraw()), "since": -1})
+    assert not game.waiting_for_you()               # until the server answers
+    # one click on a Draw Line card: Draw, and when the answer offers it, Take
+    game.receive("act", {}, None)
+    game.choose(DrawTake(card("Pesciolino")))
+    game.view = game_view(legal=[take], decision="take")
+    game.receive("act", game.view, None)
+    assert net.sent[-1][1]["action"] == TABLE.encode(take)
+
+
+def test_other_players_moves_are_shown_one_at_a_time():
+    net = FakeNet()
+    game = OnlineGame(net, game_view(decider=0))
+    frame = {"n": 0, "seat": 0, "a": {"t": "Take", "card": {"name": "Pesciolino"}},
+             "snap": {"l": ["Calamaro"], "d": None, "dn": 0, "k": 30, "r": 0, "ip": None,
+                      "pl": [], "p": [{"c": [[], []], "s": 0, "h": 3},
+                                      {"c": [[], []], "s": 0, "h": 2},
+                                      {"c": [["Squalo"], []], "s": 0, "h": 4}]}}
+    after = game_view(decider=1, legal=[StartDraw(), PlayCard(card("Granchio"))],
+                      line=("Calamaro", "Razza"), frames=[frame],
+                      log=[{"n": 0, "seat": 0, "a": frame["a"]}])
+    game.absorb(after)
+    assert not game.waiting_for_you()               # first, Bob's move
+    assert game.advance_one()                       # Bob takes Pesciolino
+    assert [c.name for c in game.state.draw_line] == ["Calamaro"]
+    assert len(game.state.players[2].hand) == 3 and game.log[-1].startswith("Bob:")
+    assert game.advance_one()                       # then the newest view: the line refilled
+    assert [c.name for c in game.state.draw_line] == ["Calamaro", "Razza"]
+    assert game.waiting_for_you()
+
+
+def test_a_refused_move_says_why_and_catches_up():
+    net = FakeNet()
+    game = OnlineGame(net, game_view(legal=[StartDraw(), PlayCard(card("Granchio"))]))
+    game.choose(StartDraw())
+    game.receive("act", None, "not_your_turn")
+    assert game.error and net.sent[-1][0] == "view" and not game.sending
+
+
+def test_the_room_gets_the_start_screen_s_game():
+    s = Settings()
+    s.players, s.opponents = 4, ["greedy", "ai:abc", "random"]
+    config = room_config(s, people=2)               # 2 people + 2 computer players
+    assert config["families"] == {"sea": 3}
+    assert config["bots"] == [{"kind": "greedy", "name": ""}, {"kind": "ai", "ai": "abc", "name": ""}]
+    s.card_copies["Granchio"] = 0                   # single-card changes: not online
+    with pytest.raises(ValueError):
+        room_config(s, people=2)
+
+
+def test_join_play_and_back_to_the_room(tmp_path):
+    """The screen: join, the room, a game starts (the table), it ends (the room again)."""
+    pygame.init()
+    from origami_rl.gui_online import OnlineScreen
+    room = {"phase": "lobby", "me": -1, "you": {"pub": "p", "admin": True}, "game": None,
+            "people": [{"pub": "p", "name": "Ann", "color": "#22c55e", "admin": True,
+                        "online": True, "seated": False}], "seats": [], "log": []}
+    answers = {"join": {"token": "secret", "view": room}, "view": room}
+    sent = []
+
+    def post(body):
+        sent.append(body)
+        return answers.get(body["op"], room)
+
+    events = []
+    screen = OnlineScreen(pygame.Surface((1440, 900)), Settings(), back=lambda: events.append("back"),
+                          play=lambda g: events.append("play"), show_room=lambda: events.append("room"),
+                          server="http://test", post=post, profile_file=tmp_path / "p.json")
+
+    clock = [0]
+
+    def wait(check):
+        for _ in range(200):
+            clock[0] += 3000                      # (as if 3 s went by: time for news)
+            screen.update(clock[0])
+            if check():
+                return
+            time.sleep(0.01)
+        raise AssertionError("no answer")
+
+    screen.name = "Ann"
+    screen.join()
+    wait(lambda: screen.page == "room")
+    assert sent[0]["op"] == "join" and screen.is_admin()
+    assert "secret" in (tmp_path / "p.json").read_text()   # the same seat next time
+    screen.draw((0, 0))
+    answers["view"] = game_view(me=0, decider=0)
+    wait(lambda: screen.game is not None)
+    assert events == ["play"] and screen.game.me == 0
+    answers["view"] = room
+    wait(lambda: screen.game is None)
+    assert events == ["play", "room"] and screen.page == "room"
+
+
+def test_the_pattern_is_drawn_as_on_the_lock_screen():
+    from origami_rl.online import add_dot
+    path = []
+    for dot in (0, 2, 8, 8, 6):     # top row in one stroke: the middle dot 1 counts too
+        add_dot(path, dot)
+    assert path == [0, 1, 2, 5, 8, 7, 6]
+    path = [4]
+    add_dot(path, 0)                # a neighbour: nothing in between
+    add_dot(path, 8)                # over 4, already used: not added again
+    assert path == [4, 0, 8]
+
+
+def test_the_admin_switch_needs_the_pattern(tmp_path):
+    pygame.init()
+    from origami_rl.gui_online import OnlineScreen
+    sent = []
+
+    def post(body):
+        sent.append(body)
+        return {"admin": body.get("pattern") == "0125"}
+
+    screen = OnlineScreen(pygame.Surface((1440, 900)), Settings(), None, None, None,
+                          server="http://test", post=post, profile_file=tmp_path / "p.json")
+
+    def draw(dots):
+        screen.toggle_admin()                         # the switch: the pad opens
+        assert screen.pad == []
+        spots = [(610 + (i % 3) * 110, 340 + (i // 3) * 110) for i in range(9)]
+        screen.drag("down", spots[dots[0]])
+        for d in dots[1:]:
+            screen.drag("move", spots[d])
+        screen.drag("up", spots[dots[-1]])
+        for _ in range(200):
+            screen.update(0)
+            if screen._checker is None:
+                return
+            time.sleep(0.01)
+
+    draw([0, 1, 2, 4])                               # wrong: the switch stays off
+    assert screen.admin_pattern == "" and screen.error
+    draw([0, 1, 2, 5])
+    assert screen.admin_pattern == "0125" and sent[-1] == {"op": "check_admin", "token": "",
+                                                           "pattern": "0125"}
+    screen.draw((0, 0))
+    screen.name = "Ann"
+    screen.join()                                    # joins as admin, with the pattern
+    for _ in range(100):
+        if sent[-1]["op"] == "join":
+            break
+        time.sleep(0.01)
+    assert sent[-1]["admin"] is True and sent[-1]["pattern"] == "0125"
+    screen.toggle_admin()                            # off at once
+    assert screen.admin_pattern == ""

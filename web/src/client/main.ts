@@ -1,7 +1,8 @@
 // The Origami web client: phones first, works on computers too.
 //
 // One shared game, like the site's quiz match: open the link, pick a nickname and a
-// colour, wait in the room. a player whose nickname is in ORIGAMI_ADMINS (server) is an admin: they choose the deck,
+// colour, wait in the room. A player who joins with the Admin switch on (drawing the site's Origami
+// pattern, checked by the server) is an admin: they choose the deck,
 // the Characters and the computer players, then start. The game itself runs on the
 // server (rooms.ts): this page only shows what the server says this person may see, and
 // sends "I choose action number N". It asks again every 2 seconds (polling).
@@ -347,6 +348,95 @@ function swatches(current: string, pick: (c: string) => void) {
     })));
 }
 
+// --- The Admin switch: drawing the Origami pattern -------------------------------------------------
+//
+// The same pattern that opens Origami on the site's lock screen. The dots are numbered 0-8, row
+// by row; a line passing over an unused dot between two others takes it too (as on the lock
+// screen, frontend/app.js), so the same drawing gives the same code. The server checks it.
+
+let adminPattern = "";   // the right pattern, once drawn (sent with Join), "" = switch off
+
+/** A 3 x 3 pad over the page; resolves with the code drawn, or null (Cancel). */
+function askPattern(): Promise<string | null> {
+  return new Promise((resolve) => {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 100 100");
+    svg.setAttribute("class", "pattern-pad");
+    const spot = (i: number) => ({ x: 18 + (i % 3) * 32, y: 18 + Math.floor(i / 3) * 32 });
+    const line = document.createElementNS(ns, "polyline");
+    line.setAttribute("class", "pattern-line");
+    svg.append(line);
+    const dots = Array.from({ length: 9 }, (_, i) => {
+      const c = document.createElementNS(ns, "circle");
+      c.setAttribute("cx", String(spot(i).x)); c.setAttribute("cy", String(spot(i).y)); c.setAttribute("r", "5");
+      svg.append(c);
+      return c;
+    });
+    let path: number[] = [];
+    let drawing = false;
+    const paint = () => {
+      dots.forEach((d, i) => d.classList.toggle("on", path.includes(i)));
+      line.setAttribute("points", path.map((i) => `${spot(i).x},${spot(i).y}`).join(" "));
+    };
+    const at = (e: PointerEvent) => {
+      const r = svg.getBoundingClientRect();
+      const x = ((e.clientX - r.left) / r.width) * 100, y = ((e.clientY - r.top) / r.height) * 100;
+      let best = -1, dist = 13;
+      for (let i = 0; i < 9; i++) {
+        const d = Math.hypot(spot(i).x - x, spot(i).y - y);
+        if (d < dist) { dist = d; best = i; }
+      }
+      return best;
+    };
+    const visit = (i: number) => {
+      if (i < 0 || path.includes(i)) return;
+      const last = path[path.length - 1];
+      if (last !== undefined) {    // the dot in between, if the line jumps over one
+        const dr = Math.floor(i / 3) - Math.floor(last / 3), dc = (i % 3) - (last % 3);
+        if (dr % 2 === 0 && dc % 2 === 0) {
+          const mid = (Math.floor(last / 3) + dr / 2) * 3 + (last % 3) + dc / 2;
+          if (!path.includes(mid)) path.push(mid);
+        }
+      }
+      path.push(i);
+      paint();
+    };
+    const close = (code: string | null) => { overlay.remove(); resolve(code); };
+    svg.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); drawing = true; path = []; svg.setPointerCapture(e.pointerId); visit(at(e));
+    });
+    svg.addEventListener("pointermove", (e) => { if (drawing) visit(at(e)); });
+    svg.addEventListener("pointerup", () => {
+      drawing = false;
+      if (path.length >= 4) close(path.join(""));
+      else { path = []; paint(); }
+    });
+    const overlay = h("div", { class: "overlay pattern" }, h("div", { class: "sheet" },
+      h("p", { class: "label" }, t("admin_draw")), svg,
+      h("button", { class: "btn", type: "button", onclick: () => close(null) }, t("cancel"))));
+    document.body.append(overlay);
+  });
+}
+
+function adminSwitch() {
+  const box = h("input", { type: "checkbox", checked: !!adminPattern }) as HTMLInputElement;
+  box.addEventListener("change", async () => {
+    if (!box.checked) { adminPattern = ""; return; }
+    box.checked = false;                       // on only once the pattern is right
+    const code = await askPattern();
+    if (!code) return;
+    try {
+      const res = await fetch(`${API}/public/origami/${ROOM}`, { method: "POST",
+        headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "check_admin", pattern: code }) });
+      const data = await res.json();
+      if (data.admin) { adminPattern = code; box.checked = true; }
+      else toast(t("error_wrong_pattern"));
+    } catch { toast(t("error_wrong_pattern")); }
+  });
+  return h("label", { class: "admin-switch" }, box, h("span", { class: "slider" }), t("admin_switch"));
+}
+
 function renderJoin() {
   const name = h("input", { value: profile.name, placeholder: t("your_name"), maxlength: 20,
     autocomplete: "nickname" }) as HTMLInputElement;
@@ -361,7 +451,8 @@ function renderJoin() {
     saveProfile();
     if (!profile.name) return toast(t("error_name_required"));
     try {
-      const joined = await roomCall({ op: "join", name: profile.name, color: profile.color || undefined });
+      const joined = await roomCall({ op: "join", name: profile.name, color: profile.color || undefined,
+        admin: !!adminPattern, pattern: adminPattern || undefined });
       setToken(joined.token);
       view = nameSeats(joined.view);
       render(true);
@@ -372,7 +463,7 @@ function renderJoin() {
   app.replaceChildren(h("div", { class: "screen center" }, topBar(),
     h("h2", {}, t("join_title")),
     playing ? h("p", { class: "muted" }, t("join_playing")) : null,
-    h("div", { class: "join" }, name, h("p", { class: "label" }, t("color")), box,
+    h("div", { class: "join" }, name, adminSwitch(), h("p", { class: "label" }, t("color")), box,
       h("button", { class: "btn primary", type: "button", onclick: join }, t("join"))),
     view.people.length ? peopleList() : null));
 }

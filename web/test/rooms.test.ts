@@ -5,7 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-process.env.ORIGAMI_ADMINS = "andrea, co.host";   // the admins of these tests
+process.env.ORIGAMI_SECRET = "01258";   // the Origami pattern of these tests (admins join with it)
+const ADMIN = { admin: true, pattern: "01258" };
 import { AiInfo, COLORS, deckName, Deps, handle, Room, RoomError, SOLO_AI } from "../src/server/rooms.ts";
 
 function memoryDeps() {
@@ -86,13 +87,21 @@ test("people join with nickname and colour; an admin sets up and starts", async 
   await fails(call(deps, { op: "start", token: bea.token }), "admin_only");
   await fails(call(deps, { op: "config", token: bea.token, config: {} }), "admin_only");
 
-  const andrea = await call(deps, { op: "join", name: "Andrea" });
+  // the Admin switch: a wrong pattern is refused, the right one makes you admin
+  assert.deepEqual(await call(deps, { op: "check_admin", pattern: "0125" }), { admin: false });
+  assert.deepEqual(await call(deps, { op: "check_admin", pattern: "01258" }), { admin: true });
+  await fails(call(deps, { op: "join", name: "Andrea", admin: true, pattern: "852" }), "wrong_pattern");
+  const andrea = await call(deps, { op: "join", name: "Andrea", ...ADMIN });
   assert.equal(andrea.view.you.admin, true);
   assert.notEqual(andrea.view.you.color, COLORS[2]);                           // a free colour
   assert.ok(andrea.view.catalog.length > 0, "the admin sees the AIs");
   assert.equal(bea.view.catalog.length, 0);
-  const smh = await call(deps, { op: "join", name: "CO.HOST", color: COLORS[5] });
+  const smh = await call(deps, { op: "join", name: "CO.HOST", color: COLORS[5], ...ADMIN });
   assert.equal(smh.view.you.admin, true);
+  // a nickname is not a key: joining without the switch is joining as a player
+  const plain = await call(deps, { op: "join", name: "Nobody" });
+  assert.equal(plain.view.you.admin, false);
+  await call(deps, { op: "leave", token: plain.token });
 
   // colour and nickname can change in the lobby
   let v = await call(deps, { op: "profile", token: bea.token, color: COLORS[0], name: "Beatrice" });
@@ -141,7 +150,7 @@ test("trained AIs play, and the admin can hand a seat to the computer", async ()
     const families: Record<string, number> = {};
     if (base.startsWith("sea_x")) families.sea = Number(base.slice(5));
     else for (const part of base.slice(9).split(",")) families[part.split("=")[0]] = Number(part.split("=")[1]);
-    const andrea = await call(deps, { op: "join", name: "andrea" });
+    const andrea = await call(deps, { op: "join", name: "andrea", ...ADMIN });
     const config = { families, characters: chars ? chars.split(",") : [],
       bots: Array.from({ length: ai.players - 1 }, () => ({ kind: "ai", ai: ai.id, name: "Robo" })) };
     await call(deps, { op: "config", token: andrea.token, config });
@@ -163,7 +172,7 @@ test("trained AIs play, and the admin can hand a seat to the computer", async ()
 
 test("phones get the moves they have not shown yet, each with the table after it; then the ranking", async () => {
   const { deps } = memoryDeps();
-  const a = await call(deps, { op: "join", name: "andrea" });
+  const a = await call(deps, { op: "join", name: "andrea", ...ADMIN });
   await call(deps, { op: "config", token: a.token, config: { families: { sea: 1, farm: 1 }, characters: [],
     bots: [{ kind: "greedy", name: "Golo" }, { kind: "random", name: "Dado" }] } });
   let v = await call(deps, { op: "start", token: a.token });
@@ -196,7 +205,7 @@ test("phones get the moves they have not shown yet, each with the table after it
 
 test("Objectives switch, and Undo of your own choices until something hidden comes out", async () => {
   const { deps } = memoryDeps();
-  const a = await call(deps, { op: "join", name: "andrea" });
+  const a = await call(deps, { op: "join", name: "andrea", ...ADMIN });
   await call(deps, { op: "config", token: a.token, config: { families: { sea: 1, farm: 1 }, characters: [],
     bots: [{ kind: "greedy", name: "Golo" }], objectives: true } });
   let v = await call(deps, { op: "start", token: a.token });

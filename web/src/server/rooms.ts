@@ -1,7 +1,8 @@
 // The online Origami game: one shared room, like the site's quiz match.
 //
-// Anyone with the link joins the waiting room with a nickname and a colour. A player
-// whose nickname is in ORIGAMI_ADMINS is an admin: they choose the deck, the Characters and
+// Anyone with the link joins the waiting room with a nickname and a colour. A player who
+// joins with the Admin switch on, drawing the site's Origami pattern (ORIGAMI_SECRET, the one
+// that opens Origami on the lock screen), is an admin: they choose the deck, the Characters and
 // the computer players (Random, Greedy, trained AIs), then press Start. Everyone
 // connected gets a seat (6 at most, the game's limit; the others watch).
 //
@@ -12,7 +13,7 @@
 // Storage is passed in (DynamoDB on AWS, a Map in the tests and the dev server), and
 // so is the loading of trained AIs (S3 on AWS, the disk locally).
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { CHARACTER_NAMES, deckContents, FAMILY_KEYS, OBJECTIVES_SUFFIX, objectivesSuffix } from "../engine/cards.ts";
 import {
   ActionTable, GreedyPlayer, Layer, NetworkPlayer, Observer, Player, RandomPlayer, readLayers, UNIVERSAL_VARIANT,
@@ -22,10 +23,15 @@ import { DISCARD_POOL, GameState, decider, gameOver, newGame, MIN_PLAYERS, MAX_P
 import { PyRandom } from "../engine/random.ts";
 import { loadGame, saveGame, SavedGame } from "../engine/save.ts";
 
-/** The admins' nicknames: the environment variable ORIGAMI_ADMINS, comma separated (set at
- *  deploy time, not written here). Read at each check, so tests can set it. */
-export const adminNames = (): string[] =>
-  String(globalThis.process?.env?.ORIGAMI_ADMINS ?? "").split(",").map((n) => n.trim().toLowerCase()).filter(Boolean);
+/** Is this the Origami pattern (the dots' numbers in drawing order, as the lock screen
+ *  sends them)? ORIGAMI_SECRET is set at deploy time, never written here; read at each check,
+ *  so tests can set it. Compared as hashes in constant time, like the site's other patterns. */
+export function patternOk(pattern: unknown): boolean {
+  const secret = String(globalThis.process?.env?.ORIGAMI_SECRET ?? "");
+  if (!secret || typeof pattern !== "string" || !pattern) return false;
+  const hash = (s: string) => createHash("sha256").update(s, "utf8").digest();
+  return timingSafeEqual(hash(pattern), hash(secret));
+}
 export const MAIN_ROOM = "main";
 // Colours players can pick (the same as the quiz match's badges).
 export const COLORS = ["#8b5cf6", "#ec4899", "#ef4444", "#f97316", "#eab308", "#22c55e", "#06b6d4", "#3b82f6"];
@@ -35,9 +41,8 @@ const TOUCH_EVERY_MS = 4_000;  // a view saves "still here" at most this often
 const MAX_PEOPLE = 40;
 const MAX_NAME = 20;
 
-export const isAdmin = (name: string) => adminNames().includes(name.trim().toLowerCase());
-/** An admin of this room: by name (the shared rooms) or as the one who made it (solo games). */
-const runs = (room: Room, p: Person) => isAdmin(p.name) || room.owner === p.pub;
+/** An admin of this room: joined with the pattern (the shared rooms) or made it (solo games). */
+const runs = (room: Room, p: Person) => !!p.admin || room.owner === p.pub;
 
 // "Play against the AI" (the showcase page): a private room per visitor, the best AI
 // already seated and the game started, nothing to set up. Its conditions are the AI's.
@@ -53,6 +58,7 @@ export interface Person {
   color: string;
   joined: number;
   lastSeen: number;
+  admin?: boolean;      // joined with the Admin switch on and the right pattern
 }
 
 export interface Bot {
@@ -304,6 +310,9 @@ export async function handle(deps: Deps, id: string, body: Record<string, any>) 
       return view(room, me, now, await catalogFor(deps, room, me), since);
     });
   }
+  // The Admin switch: is this the pattern? (only yes or no: being admin comes with joining)
+  if (op === "check_admin") return { admin: patternOk(body.pattern) };
+  if (op === "join" && body.admin && !patternOk(body.pattern)) throw new RoomError(403, "wrong_pattern");
   if (op === "join" && id !== MAIN_ROOM) {
     if (!(await deps.load(id))) throw new RoomError(404, "no_room");
   }
@@ -332,6 +341,7 @@ export async function handle(deps: Deps, id: string, body: Record<string, any>) 
         me.name = name;
         if (color) me.color = color;
         me.lastSeen = now;
+        me.admin = !!body.admin;   // (checked above; each join decides, also for a known nickname)
         const seat = seatOf(room, me);
         if (seat >= 0) room.seats[seat].name = name;
         return { token: me.token, view: view(room, me, now, await catalogFor(deps, room, me)) };

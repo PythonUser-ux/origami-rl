@@ -25,8 +25,9 @@ import pygame
 
 from origami_rl.engine.rules import StartDraw, Take, TakeTopDiscard, winners
 from origami_rl.engine.state import MAIN
-from origami_rl.i18n import get_language, next_language, set_language
+from origami_rl.i18n import get_language, next_language, set_language, t
 from origami_rl.gui_lab import LabScreen, set_lab_width
+from origami_rl.gui_online import OnlineScreen
 from origami_rl.gui_setup import SetupScreen, Settings
 from origami_rl import gui_tutorial, gui_deal
 from origami_rl.sounds import Sounds
@@ -291,6 +292,25 @@ def main() -> None:
         set_mode("lab")
 
     setup.open_lab = open_lab
+
+    def play_online(online_game):
+        """An online game started (or you came back to yours): show it on the table."""
+        nonlocal game, mode, end_sound_played, tutorial, deal
+        game, tutorial, deal = online_game, None, None
+        screen.log_scroll = 0
+        mode = "game"
+        end_sound_played = False
+
+    online = OnlineScreen(canvas, settings, back=lambda: set_mode("setup"), play=play_online,
+                          show_room=lambda: set_mode("online"),
+                          profile_file=PROJECT / ".online_profile.json")
+    online.on_action = on_action
+
+    def open_online():
+        online.enter()
+        set_mode("online")
+
+    setup.open_online = open_online
     if restored:
         apply_restored(restored, settings, lab)
         mode = restored["mode"]
@@ -365,13 +385,17 @@ def main() -> None:
                 continue  # the key was typed into an AI's name
             if mode == "setup" and setup.key(event):
                 continue  # arrows, R or Esc on the "Show cards" page
+            if mode == "online" and online.key(event):
+                continue  # typing your nickname
             if (mode == "game" and screen.renaming is not None
                     and event.type in (pygame.KEYDOWN, pygame.TEXTINPUT)):
                 save_name(screen.rename_key(event))   # typing an opponent's new name
                 continue
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
-                    if mode in ("game", "lab"):  # Esc in a game or the Lab: start screen
+                    if mode == "online" or (mode == "game" and getattr(game, "online", False)):
+                        online.leave()   # (an online game keeps your seat: join to go on)
+                    elif mode in ("game", "lab"):  # Esc in a game or the Lab: start screen
                         mode = "setup"
                     elif setup.picking_ai or setup.editing is not None:
                         setup.picking_ai, setup.editing = False, None  # a page back
@@ -380,7 +404,10 @@ def main() -> None:
                         pygame.quit()
                         return
                 if event.key == pygame.K_n and mode == "game" and game.over:
-                    start_game()            # same settings, new cards
+                    if getattr(game, "online", False):
+                        online.back_to_room()   # (an admin: everybody back to the room)
+                    else:
+                        start_game()            # same settings, new cards
                 if event.key == pygame.K_F11:
                     switch_window()
                 if event.key == pygame.K_F5 and mode in ("setup", "lab"):
@@ -396,6 +423,10 @@ def main() -> None:
                 elif screen.objectives_rect.collidepoint(to_canvas(pygame.mouse.get_pos(), area,
                                                                    canvas_w)):
                     screen.scroll_objectives(-event.y)
+            if mode == "online" and event.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP):
+                # drawing the Admin pattern (gui_online.py)
+                online.drag("move" if event.type == pygame.MOUSEMOTION else "up",
+                            in_menu(to_canvas(event.pos, area, canvas_w)))
             if event.type == pygame.MOUSEWHEEL and mode == "lab":    # the saved AIs list
                 lab.wheel(in_menu(to_canvas(pygame.mouse.get_pos(), area, canvas_w)), -event.y)
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -405,6 +436,9 @@ def main() -> None:
                     continue
                 if mode == "lab":
                     lab.click(pos)
+                    continue
+                if mode == "online":
+                    online.click(pos)
                     continue
                 if screen.renaming is not None:   # a click anywhere ends the renaming (saved)
                     save_name(screen.finish_rename())
@@ -417,6 +451,9 @@ def main() -> None:
                 if action == UNDO:
                     game.undo()
                     next_auto_move = now + 250
+                elif (isinstance(action, DrawTake) and game.waiting_for_you()
+                      and getattr(game, "online", False)):
+                    game.choose(action)     # (online: the server is asked, step by step)
                 elif isinstance(action, DrawTake) and game.waiting_for_you():
                     game.legal_before = game.legal()
                     game.choose(StartDraw())
@@ -430,12 +467,15 @@ def main() -> None:
                     next_auto_move = now + 250
 
         lab.follow_training()   # the menus show the conditions of the training going on
+        online.update(now)      # an online room: its news (also while its game is shown)
         lab_page, menu_x = place_screens(canvas_w)   # (a click may have changed the page)
         mouse = in_menu(to_canvas(pygame.mouse.get_pos(), area, canvas_w))
         if mode == "setup":
             setup.draw(mouse)
         elif mode == "lab":
             lab.draw(mouse)
+        elif mode == "online":
+            online.draw(mouse)
         else:
             if tutorial is not None:   # a new situation to explain? (the game then waits)
                 tutorial.update(game)
@@ -459,7 +499,12 @@ def main() -> None:
             if game.over and not end_sound_played:
                 sounds.play("win" if YOU in winners(game.state) else "lose")
                 end_sound_played = True
-            screen.draw(game, mouse, end_message(game) if game.over else None)
+            message = end_message(game) if game.over else None
+            if getattr(game, "online", False):   # online: the server's "no", or what N does
+                if game.over and online.is_admin():
+                    message += "\n" + t("online_back_to_room")
+                message = message or game.error or None
+            screen.draw(game, mouse, message)
             if deal is not None:
                 deal.draw(screen, game, mouse, now)
             if tutorial is not None:
