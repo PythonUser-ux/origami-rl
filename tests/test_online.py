@@ -329,3 +329,19 @@ def test_the_room_has_a_chat(tmp_path):
     assert screen.net.sent[-1] == ("unsay", {"id": 7})
     next(b for b in screen.buttons if b.rect.topleft == (540, 228)).on_click()
     assert screen.net.sent[-1] == ("mute", {"pub": "bob"})
+
+
+def test_a_new_online_game_shows_its_deal_face_up():
+    view = game_view(me=1)
+    view["game"]["deal"] = {"id": 7, "starting": 2,
+                            "hands": [["Granchio"], ["Delfino", "Squalo"], ["Calamaro"]]}
+    hands, starting = OnlineGame(FakeNet(), view).opening()
+    # you (server seat 1) are seat 0: your hand first, then the next seats round the table
+    assert [[c.name for c in h] for h in hands] == [["Delfino", "Squalo"], ["Calamaro"], ["Granchio"]]
+    assert starting == 1                               # server seat 2 = the seat after you
+    pygame.init()
+    from origami_rl.gui_deal import Deal
+    deal = Deal(None, 0, opening=(hands, starting))
+    assert [s for s, _ in deal.order] == [0, 1, 2, 0]   # one card each, round the table
+    view["log"] = [{"n": 0, "seat": 1, "a": {"t": "StartDraw"}}]   # you moved: no deal again
+    assert OnlineGame(FakeNet(), view).opening() is None

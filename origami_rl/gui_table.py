@@ -637,7 +637,8 @@ class Screen:
         elif game.waiting_for_you():
             self.text(describe_decision(s), (x, 40), self.font, GLOW)
         else:
-            self.text(t("is_playing", name=game.name(s.decider)), (x, 40), self.font)
+            self.text(t("you_are_playing") if s.decider == YOU
+                      else t("is_playing", name=game.name(s.decider)), (x, 40), self.font)
         self.language_button(hover_pos)
 
         # One button per legal action (the same choices as the glowing cards). Long lists

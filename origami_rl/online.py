@@ -221,6 +221,17 @@ class OnlineGame:
         self._end_armed = False            # End the game pressed once: press again to end
         self._apply_view(view)
 
+    def opening(self):
+        """The starting hands as dealt, face up (RULES.md §2), in the table's seats (you: 0),
+        and who started: ([hand, ...], seat). None if you have moved already (you came
+        back in the middle of the game: no deal to show), as on the web page."""
+        deal = self.view["game"].get("deal")
+        if not deal or not deal.get("hands") or any(e.get("seat") == self.me for e in self.view["log"]):
+            return None
+        hands = [[card(name) for name in deal["hands"][self.server_seat(seat)]]
+                 for seat in range(self.n)]
+        return hands, self.seat(deal["starting"])
+
     # --- seats -------------------------------------------------------------------------
 
     def seat(self, server_seat: int) -> int:

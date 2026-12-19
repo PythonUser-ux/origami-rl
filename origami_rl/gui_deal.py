@@ -37,11 +37,15 @@ def deal_order(hands):
 
 
 class Deal:
-    """The deal screen of one game. Made when the game starts (its hands are untouched)."""
+    """The deal screen of one game. Made when the game starts (its hands are untouched).
+    An online game gives the hands as dealt instead (`opening`: (hands, who starts)),
+    since its table has already moved on."""
 
-    def __init__(self, game, now: int, sounds=None):
-        self.order = deal_order([list(p.hand) for p in game.state.players])
-        self.starting = game.state.starting_player
+    def __init__(self, game, now: int, sounds=None, opening=None):
+        hands, starting = opening or ([list(p.hand) for p in game.state.players],
+                                      game.state.starting_player)
+        self.order = deal_order(hands)
+        self.starting = starting
         self.start = now
         self.sounds = sounds
         self.shown = 0           # cards on screen so far (to play a sound for each new one)

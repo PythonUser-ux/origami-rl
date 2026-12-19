@@ -298,7 +298,10 @@ def main() -> None:
     def play_online(online_game):
         """An online game started (or you came back to yours): show it on the table."""
         nonlocal game, mode, end_sound_played, tutorial, deal
-        game, tutorial, deal = online_game, None, None
+        game, tutorial = online_game, None
+        opening = online_game.opening()     # a new game: first its deal, face up
+        deal = (gui_deal.Deal(game, pygame.time.get_ticks(), sounds, opening)
+                if opening is not None else None)
         setup.online_done = None          # (choosing the room's game: over, it started)
         screen.log_scroll = 0
         mode = "game"
