@@ -298,6 +298,7 @@ class SetupScreen:
         # An online room's admin choosing its game here: a Done button (back to the room)
         # takes the place of Start, Lab, Tutorial and Multiplayer
         self.online_done = None
+        self.online_people = None   # function: (id, name) of the room's people (opponents)
         self.refresh = None         # function: called by the Refresh button (set by the window)
         self.window_switch = None   # (function, is_fullscreen function): the window button
         # The Lab uses this screen too, for ITS conditions: then only the deck, the players
@@ -461,12 +462,16 @@ class SetupScreen:
         options = [(kind, t(f"opponent_{kind}")) for kind in OPPONENT_KINDS]
         for meta in self.matching_ais():  # a saved AI: just its name
             options.append((f"ai:{meta['id']}", meta["name"]))
+        if self.online_done is not None and self.online_people is not None:
+            # choosing an online room's game: its people too (one without a seat watches)
+            options = [(f"human:{pub}", name) for pub, name in self.online_people()] + options
         return options
 
     def _next_opponent(self, seat):
         """Clicking a seat's button moves to the next option (and back to the first)."""
         kinds = self.settings.seat_opponents()
-        options = [kind for kind, _ in self.opponent_options()]
+        taken = {k for i, k in enumerate(kinds) if i != seat and k.startswith("human:")}
+        options = [kind for kind, _ in self.opponent_options() if kind not in taken]
         current = options.index(kinds[seat]) if kinds[seat] in options else -1
         kinds[seat] = options[(current + 1) % len(options)]
         self.settings.opponents = kinds
@@ -582,10 +587,11 @@ class SetupScreen:
             if kind not in labels:   # an AI for other conditions: back to Random
                 kinds[seat] = kind = "random"
             y = top + 36 + seat * 42
-            self._name_box(seat, pygame.Rect(x + 12, y, 150, 34), hover_pos)
+            if not kind.startswith("human:"):   # (a person keeps their own name)
+                self._name_box(seat, pygame.Rect(x + 12, y, 150, 34), hover_pos)
             self.button(labels[kind] + "   >", (x + 170, y, 330, 34),
                         lambda k=seat: self._next_opponent(k), hover_pos,
-                        selected=kind.startswith("ai:"))
+                        selected=kind.startswith(("ai:", "human:")))
         s.opponents = kinds
         self.button(t("setup_any_ai"), (x + 20, top + 36 + len(kinds) * 42 + 14, 480, 38),
                     self._open_ai_picker, hover_pos)

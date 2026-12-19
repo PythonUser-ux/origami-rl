@@ -322,6 +322,7 @@ def main() -> None:
         set_mode("setup")
 
     online.edit_game = edit_online_game
+    setup.online_people = online.people_options
 
     setup.open_online = open_online
     if restored:

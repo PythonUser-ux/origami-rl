@@ -59,7 +59,12 @@ export interface Person {
   joined: number;
   lastSeen: number;
   admin?: boolean;      // joined with the Admin switch on and the right pattern
+  muted?: boolean;      // an admin stopped them from writing in the chat
+  said?: number[];      // when they last wrote (ms), for the chat's speed limit
 }
+
+/** A message of the waiting room's chat. */
+export interface ChatMessage { id: number; pub: string; name: string; color: string; text: string; at: number }
 
 export interface Bot {
   kind: "random" | "greedy" | "ai";
@@ -105,6 +110,7 @@ export interface Room {
   // the public table right after each recent move (key: the move's n), so phones can
   // replay the moves one at a time instead of jumping to the end
   frames: Record<string, Snapshot>;
+  chat?: ChatMessage[];        // the waiting room's chat: the last CHAT_KEPT messages
   peeks: Record<string, { target: number | null; hand: string[] }>; // Butterfly looks, by seat
   owner?: string;              // solo games: the visitor who made the room runs it (a pub)
 }
@@ -161,6 +167,24 @@ export class RoomError extends Error {
 }
 
 const token = (bytes = 12) => randomBytes(bytes).toString("base64url");
+// --- The waiting room's chat: limits against spam and abuse -------------------------------------
+export const CHAT_MAX = 200;         // characters in a message
+const CHAT_KEPT = 50;                // messages kept
+const CHAT_GAP_MS = 1_000;           // at least this long between two messages of one person
+const CHAT_BURST = 5;                // ...and at most this many
+const CHAT_BURST_MS = 15_000;        // ...in this long
+const CHAT_REPEAT_MS = 60_000;       // the same message again within this: refused
+const LINK = /(https?:\/\/|www\.|\b[a-z0-9-]+\.(com|net|org|it|io|ly|gg|xyz|ru|info)\b)/i;
+
+/** A message as it may be shown: no invisible characters, spaces tidied, at most CHAT_MAX
+ *  characters. "" = nothing left to say. */
+export function cleanChat(raw: unknown): string {
+  const text = String(raw ?? "").normalize("NFC")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(/\s+/g, " ").trim().slice(0, CHAT_MAX);
+  return text;
+}
+
 const cleanName = (name: unknown) => String(name ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_NAME);
 const connected = (p: Person, now: number) => now - p.lastSeen < CONNECTED_MS;
 
@@ -464,6 +488,38 @@ export async function handle(deps: Deps, id: string, body: Record<string, any>) 
         record(room, s, seat, { t: "Look", target }, now);
         break;
       }
+      case "say": {       // a message in the waiting room's chat
+        me = needPerson(room, body.token);
+        if (me.muted) throw new RoomError(403, "muted");
+        const text = cleanChat(body.text);
+        if (!text) throw new RoomError(400, "empty");
+        if (!runs(room, me) && LINK.test(text)) throw new RoomError(400, "no_links");
+        const said = (me.said ?? []).filter((at) => now - at < CHAT_BURST_MS);
+        if (said.length && now - said[said.length - 1] < CHAT_GAP_MS) throw new RoomError(429, "slow_down");
+        if (said.length >= CHAT_BURST) throw new RoomError(429, "slow_down");
+        const chat = room.chat ?? [];
+        const mine = [...chat].reverse().find((m) => m.pub === me!.pub);
+        if (mine && mine.text.toLowerCase() === text.toLowerCase() && now - mine.at < CHAT_REPEAT_MS) {
+          throw new RoomError(409, "repeated");
+        }
+        me.said = [...said, now];
+        const id = (chat.at(-1)?.id ?? 0) + 1;
+        room.chat = [...chat, { id, pub: me.pub, name: me.name, color: me.color, text, at: now }].slice(-CHAT_KEPT);
+        me.lastSeen = now;
+        break;
+      }
+      case "unsay": {     // an admin deletes a message
+        me = needAdmin(room, body.token);
+        room.chat = (room.chat ?? []).filter((m) => m.id !== Number(body.id));
+        break;
+      }
+      case "mute": {      // an admin stops someone from writing (again: lets them write)
+        me = needAdmin(room, body.token);
+        const who = room.people[String(body.pub)];
+        if (!who || who === me) throw new RoomError(409, "not_allowed");
+        who.muted = !who.muted;
+        break;
+      }
       case "close_look":
         me = needPerson(room, body.token);
         delete room.peeks[seatOf(room, me)];
@@ -664,9 +720,11 @@ export function view(room: Room, person: Person | null, now: number, catalog: un
     you: person ? { pub: person.pub, name: person.name, color: person.color, admin: runs(room, person) } : null,
     people: people.filter((p) => room.phase !== "lobby" || connected(p, now)).map((p) => ({
       pub: p.pub, name: p.name, color: p.color, admin: runs(room, p), online: connected(p, now),
+      muted: !!p.muted,
       seated: room.seats.some((s) => s.pub === p.pub),
     })),
     config: room.config, catalog, colors: COLORS,
+    chat: (room.chat ?? []).map(({ id, pub, name, color, text, at }) => ({ id, pub, name, color, text, at })),
     seats: room.seats.map((s, i) => {
       const p = s.pub ? room.people[s.pub] : undefined;
       return { name: s.name, aiName: s.aiName, kind: s.kind, ai: s.ai, me: i === me, color: p?.color ?? s.color ?? BOT_COLOR,

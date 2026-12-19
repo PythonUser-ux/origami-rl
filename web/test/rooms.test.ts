@@ -282,3 +282,37 @@ test("the admin can leave people out: they watch, computer players take the seat
   assert.equal(watching.me, -1, "Bea watches");
   void cleo;
 });
+
+test("the waiting room's chat: limits against spam, admins delete and mute", async () => {
+  const { deps, clock } = memoryDeps();
+  const a = await call(deps, { op: "join", name: "andrea", ...ADMIN });
+  const bea = await call(deps, { op: "join", name: "Bea" });
+  let v = await call(deps, { op: "say", token: bea.token, text: "  ciao\u200b   a tutti!\n" });
+  assert.deepEqual(v.chat.map((m: any) => [m.name, m.text]), [["Bea", "ciao a tutti!"]]);
+  await fails(call(deps, { op: "say", token: bea.token, text: "presto" }), "slow_down");   // < 1 s
+  clock.now += 2_000;
+  await fails(call(deps, { op: "say", token: bea.token, text: "Ciao a tutti!" }), "repeated");
+  await fails(call(deps, { op: "say", token: bea.token, text: "vai su spam.com" }), "no_links");
+  await fails(call(deps, { op: "say", token: bea.token, text: "   " }), "empty");
+  v = await call(deps, { op: "say", token: bea.token, text: "si gioca?" });
+  assert.equal(v.chat.at(-1).text, "si gioca?");
+  assert.equal((await call(deps, { op: "say", token: bea.token, text: "x".repeat(500) }).catch(() => null)), null);
+  clock.now += 2_000;
+  v = await call(deps, { op: "say", token: bea.token, text: "x".repeat(500) });
+  assert.equal(v.chat.at(-1).text.length, 200);
+  // flooding: at most 5 messages in 15 s
+  for (let i = 0; i < 2; i++) { clock.now += 1_100; await call(deps, { op: "say", token: bea.token, text: `m${i}` }); }
+  clock.now += 1_100;
+  await fails(call(deps, { op: "say", token: bea.token, text: "one more" }), "slow_down");
+  // the admin: links allowed, deleting, muting
+  v = await call(deps, { op: "say", token: a.token, text: "regole: example.com" });
+  await fails(call(deps, { op: "unsay", token: bea.token, id: 1 }), "admin_only");
+  v = await call(deps, { op: "unsay", token: a.token, id: 1 });
+  assert.ok(!v.chat.some((m: any) => m.id === 1));
+  v = await call(deps, { op: "mute", token: a.token, pub: bea.view.you.pub });
+  assert.equal(v.people.find((p: any) => p.name === "Bea").muted, true);
+  clock.now += 20_000;
+  await fails(call(deps, { op: "say", token: bea.token, text: "ehi" }), "muted");
+  await call(deps, { op: "mute", token: a.token, pub: bea.view.you.pub });     // again: unmuted
+  await call(deps, { op: "say", token: bea.token, text: "grazie" });
+});

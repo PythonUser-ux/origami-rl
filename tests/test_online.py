@@ -122,13 +122,14 @@ def test_a_refused_move_says_why_and_catches_up():
 
 def test_the_room_gets_the_start_screen_s_game():
     s = Settings()
-    s.players, s.opponents = 4, ["greedy", "ai:abc", "random"]
-    config = room_config(s, people=2)               # 2 people + 2 computer players
+    s.players, s.opponents = 4, ["human:bob", "greedy", "ai:abc"]
+    config = room_config(s, me="ann", present=["ann", "bob", "cleo"])
     assert config["families"] == {"sea": 3}
     assert config["bots"] == [{"kind": "greedy", "name": ""}, {"kind": "ai", "ai": "abc", "name": ""}]
+    assert config["watchers"] == ["cleo"]           # no seat: Cleo watches
     s.card_copies["Granchio"] = 0                   # single-card changes: not online
     with pytest.raises(ValueError):
-        room_config(s, people=2)
+        room_config(s)
 
 
 def test_join_play_and_back_to_the_room(tmp_path):
@@ -268,23 +269,63 @@ def test_the_start_screen_chooses_the_room_s_game():
     assert not any(b.rect.topleft == (1100, 790) for b in setup.buttons)   # no Tutorial
 
 
-def test_the_admin_can_let_people_watch(tmp_path):
+def test_people_in_the_room_are_opponents_unless_left_out(tmp_path):
+    """Everybody who arrives gets a seat; a person whose seat is given to someone (or
+    something) else only watches; leaving the room takes the people's seats away."""
     pygame.init()
     pygame.display.set_mode((1440, 900))
     from origami_rl.gui_online import OnlineScreen
+    from origami_rl.gui_setup import SetupScreen
     s = Settings()
-    s.players, s.opponents = 3, ["greedy", "random"]
-    screen = OnlineScreen(pygame.Surface((1440, 900)), s, None, None, None,
+    s.players, s.opponents = 2, ["greedy"]
+    screen = OnlineScreen(pygame.Surface((1440, 900)), s, lambda: None, None, None,
                           profile_file=tmp_path / "p.json")
+    people = [{"pub": p, "name": p.title(), "color": "#22c55e", "admin": p == "ann",
+               "online": True, "seated": False} for p in ("ann", "bob", "cleo")]
+    screen._room_view({"phase": "lobby", "you": {"pub": "ann", "admin": True}, "catalog": [],
+                       "people": people, "me": -1})
+    assert s.players == 4 and s.seat_opponents() == ["human:bob", "human:cleo", "greedy"]
+    # the start screen offers the people as opponents: Cleo's seat becomes Random
+    setup = SetupScreen(pygame.Surface((1440, 900)), s, lambda: None)
+    setup.online_done, setup.online_people = (lambda: None), screen.people_options
+    assert ("human:bob", "Bob") in setup.opponent_options()
+    while s.seat_opponents()[1] != "random":
+        setup._next_opponent(1)
+        assert s.seat_opponents()[1] != "human:bob"        # (Bob has a seat already)
+    assert room_config(s, "ann", ["ann", "bob", "cleo"])["watchers"] == ["cleo"]
+    assert [p["pub"] for p in screen.players_in()] == ["ann", "bob"]
+    screen.draw((0, 0))
+    screen._room_view({"phase": "lobby", "you": {"pub": "ann", "admin": True}, "catalog": [],
+                       "people": people, "me": -1})
+    assert s.seat_opponents() == ["human:bob", "random", "greedy"]   # not put back
+    screen.leave()                                                   # a local game again
+    assert s.seat_opponents() == ["random", "greedy"] and s.players == 3
+
+
+def test_the_room_has_a_chat(tmp_path):
+    pygame.init()
+    pygame.display.set_mode((1440, 900))
+    from origami_rl.gui_online import OnlineScreen
+    screen = OnlineScreen(pygame.Surface((1440, 900)), Settings(), None, None, None,
+                          profile_file=tmp_path / "p.json")
+    screen.net = FakeNet()
     screen.page = "room"
-    screen.view = {"phase": "lobby", "you": {"pub": "a", "admin": True}, "catalog": [],
-                   "people": [{"pub": p, "name": p, "color": "#22c55e", "admin": False,
-                               "online": True, "seated": False} for p in ("a", "b", "c")]}
-    assert [p["pub"] for p in screen.players_in()] == ["a", "b", "c"]   # everybody plays
-    screen.toggle_watching("b")                       # Bob only watches
-    assert [p["pub"] for p in screen.players_in()] == ["a", "c"]
-    config = room_config(s, len(screen.players_in()), screen.watching)
-    assert config["watchers"] == ["b"] and len(config["bots"]) == 1     # a computer takes his seat
-    screen.draw((0, 0))                               # (his row is a button: back in)
-    screen.toggle_watching("b")
-    assert len(screen.players_in()) == 3
+    screen.view = {"phase": "lobby", "you": {"pub": "ann", "admin": True}, "catalog": [], "me": -1,
+                   "people": [{"pub": p, "name": p, "color": "#22c55e", "admin": p == "ann",
+                               "online": True, "seated": False, "muted": False} for p in ("ann", "bob")],
+                   "chat": [{"id": 7, "pub": "bob", "name": "bob", "color": "#ef4444",
+                             "text": "ciao!", "at": 0}]}
+    screen.draw((0, 0))
+    box = next(b for b in screen.buttons if b.rect.topleft == (200, 716))
+    screen.click(box.rect.center)                    # the box takes the keyboard
+    assert screen.chat_focus
+    for ch in "si gioca?":
+        assert screen.key(pygame.event.Event(pygame.TEXTINPUT, text=ch))
+    assert screen.key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_m))   # (no shortcut)
+    screen.key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+    assert screen.net.sent[-1] == ("say", {"text": "si gioca?"}) and screen.chat_text == ""
+    screen.draw((0, 0))                              # the admin: x deletes, Mute
+    next(b for b in screen.buttons if b.rect.topleft == (622, 468)).on_click()
+    assert screen.net.sent[-1] == ("unsay", {"id": 7})
+    next(b for b in screen.buttons if b.rect.topleft == (540, 228)).on_click()
+    assert screen.net.sent[-1] == ("mute", {"pub": "bob"})

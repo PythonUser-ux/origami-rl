@@ -270,7 +270,10 @@ function render(force = false) {
   const key = JSON.stringify({ ...view, version: 0 }) + lang();
   if (!force && key === shown) return;
   const typing = document.activeElement instanceof HTMLInputElement && app.contains(document.activeElement);
-  if (!force && typing) return;
+  if (!force && typing) {     // (not while you type; but the chat's messages still arrive)
+    if (document.activeElement?.id === "chat-input") refreshChat();
+    return;
+  }
   shown = key;
   const scroll = window.scrollY;
   if (!view.you) renderJoin();
@@ -468,9 +471,52 @@ function renderJoin() {
 }
 
 function peopleList() {
+  const admin = !!view.you?.admin;
   return h("ul", { class: "lobby" }, ...view.people.map((p: Any) => h("li", { class: p.online ? "" : "away" },
     h("span", {}, dot(p.color), p.name, p.admin ? " ★" : "", p.pub === view.you?.pub ? ` (${t("you")})` : ""),
-    h("span", { class: "muted" }, p.online ? "" : t("away")))));
+    h("span", { class: "muted" }, p.online ? "" : t("away"), p.muted ? ` ${t("muted")}` : "",
+      admin && view.phase === "lobby" && p.pub !== view.you?.pub
+        ? h("button", { type: "button", class: "chip", onclick: () => act({ op: "mute", pub: p.pub }) },
+          p.muted ? t("unmute") : t("mute")) : null))));
+}
+
+// --- The waiting room's chat (the server limits it: see rooms.ts "say") ----------------------------
+
+let chatDraft = "";   // what you are writing (kept when the page is drawn again)
+
+function chatLog() {
+  const admin = !!view.you?.admin;
+  const log = h("div", { class: "chat-log", id: "chat-log", "aria-live": "polite" },
+    ...(view.chat ?? []).map((m: Any) => h("div", { class: "chat-msg" },
+      dot(m.color), h("b", {}, `${m.name}: `), h("span", {}, m.text),
+      admin ? h("button", { type: "button", class: "chat-x", title: t("delete"), "aria-label": t("delete"),
+        onclick: () => act({ op: "unsay", id: m.id }) }, "×") : null)));
+  requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });   // the newest at the bottom
+  return log;
+}
+
+function refreshChat() {
+  document.getElementById("chat-log")?.replaceWith(chatLog());
+}
+
+function chatBox() {
+  const muted = !!view.people.find((p: Any) => p.pub === view.you?.pub)?.muted;
+  const input = h("input", { id: "chat-input", maxlength: 200, value: chatDraft, disabled: muted ? "" : null,
+    placeholder: muted ? t("chat_muted") : t("chat_placeholder"), "aria-label": t("chat") }) as HTMLInputElement;
+  input.addEventListener("input", () => { chatDraft = input.value; });
+  const send = async () => {
+    const text = input.value.trim();
+    if (!text) return;
+    try {
+      view = nameSeats(await roomCall({ op: "say", text }));
+      chatDraft = input.value = "";
+      refreshChat();
+    } catch (err) { toast(errorText(err)); }
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+  return h("div", { class: "chat" }, h("h3", {}, t("chat")), chatLog(),
+    h("div", { class: "chat-row" }, input,
+      h("button", { class: "btn", type: "button", disabled: muted ? "" : null, onclick: send }, t("send"))));
 }
 
 // --- The waiting room -----------------------------------------------------------------------------
@@ -492,6 +538,7 @@ function renderLobby() {
     shareRow(),
     me,
     h("h3", {}, t("people_here", { n: humans })), peopleList(),
+    chatBox(),
     you.admin ? adminSetup(humans) : configSummary(),
     you.admin ? h("button", { class: "btn primary", type: "button", disabled: total < 2 || total > 6 ? "" : null,
       onclick: () => act({ op: "start" }) }, t("start_game", { n: total })) : h("p", { class: "muted center" }, t("wait_admin")),

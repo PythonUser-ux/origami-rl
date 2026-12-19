@@ -21,12 +21,14 @@ import pygame
 from origami_rl.gui_setup import (BACKGROUND, BUTTON, BUTTON_HOVER, BUTTON_ON, GLOW, GREY, WHITE,
                                   Button)
 from origami_rl.i18n import t
-from origami_rl.online import (COLORS, MIN_DOTS, POLL_MS, SERVER, Connection, OnlineGame, add_dot,
-                               error_text, room_config)
+from origami_rl.online import (COLORS, HUMAN, MIN_DOTS, POLL_MS, SERVER, Connection, OnlineGame,
+                               add_dot, error_text, room_config, seated_people)
 
 PROFILE_FILE = Path(".online_profile.json")   # your nickname, colour and room pass
 MAX_NAME = 20
 GAME_TAGS = ("act", "undo", "look", "close_look", "bot", "rename")
+CHAT_MAX = 200          # (the server's limit too)
+CHAT_SHOWN = 9          # messages in sight
 RED = (230, 90, 80)
 
 
@@ -56,7 +58,9 @@ class OnlineScreen:
         self.error = ""
         self.on_action = None            # the window's sounds, for the game
         self.edit_game = None            # function: the start screen, to choose the game
-        self.watching: set = set()       # people the admin left out of the game (their ids)
+        self._known: set = set()         # people seen in the room (each one, once, gets a seat)
+        self.chat_text = ""              # the chat message being written
+        self.chat_focus = False          # ...the chat box has the keyboard
         self._next_poll = 0
         self._starting = False           # Start pressed: the settings are on their way
         self.admin_pattern = ""          # the Admin switch: the right pattern, "" = off
@@ -141,13 +145,14 @@ class OnlineScreen:
         if self.net is not None:
             self.net.send("leave")
         self.net, self.view, self.game, self.page = None, None, None, "join"
+        self.strip_people()
+        self._known = set()
         self.back()
 
     def start_game(self) -> None:
         """An admin's Start: first the room's settings (from the start screen), then Start."""
-        people = len(self.players_in())
         try:
-            config = room_config(self.settings, people, self.watching & self._here())
+            config = room_config(self.settings, self._me(), self._here())
         except ValueError as problem:
             self.error = str(problem)
             return
@@ -162,14 +167,45 @@ class OnlineScreen:
     def _here(self) -> set:
         return {p["pub"] for p in self.view["people"] if p["online"]}
 
-    def players_in(self) -> list:
-        """The people who will play: everybody in the room, but those left out (max 6)."""
-        return [p for p in self.view["people"]
-                if p["online"] and p["pub"] not in self.watching][:6]
+    def _me(self) -> str:
+        return (self.view.get("you") or {}).get("pub", "")
 
-    def toggle_watching(self, pub: str) -> None:
-        """A click on a person in the seats: out of the game (watches), or back in."""
-        self.watching ^= {pub}
+    def people_options(self) -> list:
+        """(id, name) of the people in the room but you: the start screen offers them as
+        opponents (a person without a seat only watches)."""
+        if self.view is None:
+            return []
+        return [(p["pub"], p["name"]) for p in self.view["people"]
+                if p["online"] and p["pub"] != self._me()]
+
+    def players_in(self) -> list:
+        """The people who will play: you, and those given a seat (in the order they came)."""
+        seated = set(seated_people(self.settings)) | {self._me()}
+        return [p for p in self.view["people"] if p["online"] and p["pub"] in seated]
+
+    def _follow_people(self) -> None:
+        """Everybody who arrives gets a seat (one more player, while there is room);
+        who leaves loses theirs. The admin can then give a seat to someone else."""
+        s, here = self.settings, {pub for pub, _ in self.people_options()}
+        kinds = [k for k in s.seat_opponents() if not k.startswith(HUMAN) or k[len(HUMAN):] in here]
+        gone = len(s.seat_opponents()) - len(kinds)
+        for pub, _ in self.people_options():
+            if pub not in self._known:
+                self._known.add(pub)
+                if HUMAN + pub not in kinds:
+                    people = sum(k.startswith(HUMAN) for k in kinds)
+                    kinds.insert(people, HUMAN + pub)
+                    s.players = min(6, s.players + 1)
+        s.players = max(2, s.players - gone)
+        s.opponents = kinds[:s.players - 1]
+        self._known &= here
+
+    def strip_people(self) -> None:
+        """Leaving the room: the people's seats go (a local game has only computers)."""
+        s = self.settings
+        kinds = [k for k in s.seat_opponents() if not k.startswith(HUMAN)]
+        s.players = max(2, 1 + len(kinds))
+        s.opponents = kinds
 
     def is_admin(self) -> bool:
         return bool(self.view and (self.view.get("you") or {}).get("admin"))
@@ -230,6 +266,8 @@ class OnlineScreen:
                 self.game.absorb(view)
             return
         self.page = "room"
+        if self.is_admin():
+            self._follow_people()
         if self.game is not None:          # the game ended: everybody back in the room
             self.game = None
             self.show_room()
@@ -257,7 +295,7 @@ class OnlineScreen:
         if self.error:
             img = self.font.render(self.error, True, RED if self.error != t("online_connecting")
                                    else GLOW)
-            self.surface.blit(img, img.get_rect(center=(720, 700)))
+            self.surface.blit(img, img.get_rect(center=(720, 700 if self.page == "join" else 870)))
 
     def _draw_join(self, hover_pos) -> None:
         img = self.heading.render(t("online_title"), True, WHITE)
@@ -315,9 +353,15 @@ class OnlineScreen:
         people = [p for p in v["people"] if p["online"] or p["seated"]]
         self.text(t("online_people", n=len(people)), (200, 160), self.font, GLOW)
         me = (v.get("you") or {}).get("pub")
-        for i, p in enumerate(people[:14]):
-            y = 200 + i * 38
+        for i, p in enumerate(people[:6]):
+            y = 196 + i * 34
             pygame.draw.circle(self.surface, _rgb(p["color"]), (215, y + 12), 11)
+            if p.get("muted"):
+                pygame.draw.line(self.surface, RED, (206, y + 3), (224, y + 21), 3)
+            if self.is_admin() and p["pub"] != me and v["phase"] == "lobby":
+                self.button(t("online_unmute") if p.get("muted") else t("online_mute"),
+                            (540, y - 2, 110, 28), lambda pub=p["pub"]: self.net.send("mute", pub=pub),
+                            hover_pos)
             tags = [t("online_you")] if p["pub"] == me else []
             if p["admin"]:
                 tags.append(t("online_admin"))
@@ -326,7 +370,11 @@ class OnlineScreen:
             if not p["online"]:
                 tags.append(t("online_offline"))
             label = p["name"] + (f"   ({', '.join(tags)})" if tags else "")
-            self.text(label, (240, y), self.font, WHITE if p["online"] else GREY)
+            self.text(self.fit(label, 290), (240, y), self.font, WHITE if p["online"] else GREY)
+        if len(people) > 6:
+            self.text(f"+{len(people) - 6}", (240, 196 + 6 * 34), self.small, GREY)
+        if v["phase"] == "lobby":
+            self._draw_chat(hover_pos)
         x = 700
         if v["phase"] != "lobby":
             self.text(t("online_watching"), (x, 200), self.font, GLOW)
@@ -340,6 +388,51 @@ class OnlineScreen:
         else:
             self.text(t("online_waiting_admin"), (x, 200), self.font, GLOW)
         self.button(t("online_leave"), (140, 790, 240, 50), self.leave, hover_pos)
+
+    def _draw_chat(self, hover_pos) -> None:
+        """The waiting room's chat: the last messages, and a box to write (Enter sends).
+        Admins: x deletes a message. (The server limits speed, repeats and links.)"""
+        v, admin = self.view, self.is_admin()
+        top, left, width = 430, 200, 450
+        self.text(t("online_chat"), (left, top), self.font, GLOW)
+        log = pygame.Rect(left, top + 30, width, CHAT_SHOWN * 26 + 12)
+        pygame.draw.rect(self.surface, (16, 70, 45), log, border_radius=10)
+        for i, m in enumerate((v.get("chat") or [])[-CHAT_SHOWN:]):
+            y = log.y + 8 + i * 26
+            pygame.draw.circle(self.surface, _rgb(m["color"]), (log.x + 14, y + 10), 6)
+            name = self.small.render(m["name"] + ":", True, WHITE)
+            self.surface.blit(name, (log.x + 26, y + 1))
+            room = width - 50 - name.get_width() - (24 if admin else 0)
+            text = m["text"]
+            while text and self.small.size(text)[0] > room:
+                text = text[:-2] + "…"
+            self.text(text, (log.x + 32 + name.get_width(), y + 1), self.small, (220, 235, 225))
+            if admin:
+                rect = pygame.Rect(log.right - 28, y, 22, 22)
+                self.text("×", (rect.x + 5, rect.y - 2), self.font,
+                          WHITE if rect.collidepoint(hover_pos) else GREY)
+                self.buttons.append(Button(rect, lambda n=m["id"]: self.net.send("unsay", id=n)))
+        muted = next((p.get("muted") for p in v["people"] if p["pub"] == self._me()), False)
+        box = pygame.Rect(left, log.bottom + 10, width - 110, 38)
+        pygame.draw.rect(self.surface, (20, 30, 45), box, border_radius=8)
+        if self.chat_focus:
+            pygame.draw.rect(self.surface, GLOW, box, width=2, border_radius=8)
+        shown = self.chat_text or (t("online_chat_muted") if muted else t("online_chat_hint"))
+        caret = "|" if self.chat_focus and pygame.time.get_ticks() // 500 % 2 == 0 else ""
+        while shown and self.small.size(shown + caret)[0] > box.w - 20:
+            shown = shown[1:]                  # (long: the end stays in sight)
+        self.text(shown + caret, (box.x + 10, box.y + 10), self.small,
+                  WHITE if self.chat_text else GREY)
+        if not muted:
+            self.buttons.append(Button(box, lambda: setattr(self, "chat_focus", True)))
+            self.button(t("online_send"), (box.right + 10, box.y, 100, 38), self.send_chat,
+                        hover_pos)
+
+    def send_chat(self) -> None:
+        text = self.chat_text.strip()
+        if text and self.net is not None:
+            self.net.send("say", text=text)
+            self.chat_text = ""
 
     def _draw_deck(self, x: int, y: int) -> int:
         """The game to be started, as pictures: each family's symbol (x2, x3: its copies),
@@ -379,16 +472,14 @@ class OnlineScreen:
         return bottom
 
     def _draw_seats(self, x: int, y: int, hover_pos=(0, 0)) -> int:
-        """Who will sit at the table, seat by seat: the people in the room first (in the
-        order they came), then the computer players from the start screen, as many as
-        the seats left (red: an AI the site does not have). A click on a person leaves
-        them out: they go to the Watching list (a click there: back in). Returns the y
+        """Who will sit at the table, seat by seat: you and the people given a seat on
+        the start screen (in the order they came), then the computer players (red: an AI
+        the site does not have); under them, the people who only watch. Returns the y
         under it."""
         from origami_rl.gui_controller import opponent_label
         v, s = self.view, self.settings
         people = self.players_in()
-        bots = room_config(s, len(people))["bots"] if not any(
-            s.customised(k) for k in s.copies) else []
+        bots = room_config(s)["bots"] if not any(s.customised(k) for k in s.copies) else []
         site = {ai["id"] for ai in v.get("catalog") or []}
         rows = [(p["name"], _rgb(p["color"]), WHITE) for p in people]
         for b in bots:
@@ -404,29 +495,21 @@ class OnlineScreen:
                 pygame.draw.rect(self.surface, dot, (x + 30, row_y + 18, 8, 3))
             else:
                 pygame.draw.circle(self.surface, dot, (x + 34, row_y + 10), 9)
-                self._person_button(pygame.Rect(x + 20, row_y - 4, 400, 30), people[i]["pub"],
-                                    hover_pos)
             self.text(self.fit(name, 560), (x + 56, row_y - 1), self.font, color)
         y += len(rows) * 34
         if any(c == RED for _, _, c in rows):
             self.text(self.fit(t("online_ai_missing_short"), 640), (x, y), self.small, RED)
             y += 24
-        out = [p for p in v["people"] if p["online"] and p["pub"] in self.watching]
-        if out:                            # left out: they watch the game
+        seated = {p["pub"] for p in people}
+        out = [p for p in v["people"] if p["online"] and p["pub"] not in seated]
+        if out:                            # no seat: they watch the game
             self.text(t("online_watchers"), (x, y + 6), self.small, GLOW)
             y += 32
             for p in out:
                 pygame.draw.circle(self.surface, _rgb(p["color"]), (x + 34, y + 10), 9, width=2)
-                self._person_button(pygame.Rect(x + 20, y - 4, 400, 30), p["pub"], hover_pos)
                 self.text(self.fit(p["name"], 560), (x + 56, y - 1), self.font, GREY)
                 y += 34
-        self.text(t("online_click_to_watch"), (x, y + 4), self.small, GREY)
-        return y + 28
-
-    def _person_button(self, rect, pub, hover_pos) -> None:
-        if rect.collidepoint(hover_pos):
-            pygame.draw.rect(self.surface, (40, 80, 60), rect, border_radius=6)
-        self.buttons.append(Button(rect, lambda: self.toggle_watching(pub)))
+        return y
 
     def fit(self, text: str, width: int) -> str:
         while text and self.font.size(text)[0] > width:
@@ -436,6 +519,7 @@ class OnlineScreen:
     # --- input ---------------------------------------------------------------------------------
 
     def click(self, pos) -> None:
+        self.chat_focus = False            # (the chat box takes it back when clicked)
         for button in reversed(self.buttons):
             if button.rect.collidepoint(pos):
                 button.on_click()
@@ -444,7 +528,21 @@ class OnlineScreen:
             self.drag("down", pos)
 
     def key(self, event) -> bool:
-        """Typing the nickname on the join page (Enter: join). True if the key was used."""
+        """Typing the nickname on the join page (Enter: join), or a chat message in the
+        room (Enter: send). True if the key was used (then it is no shortcut: M, L...)."""
+        if self.page == "room" and self.chat_focus:
+            if event.type == pygame.TEXTINPUT:
+                self.chat_text = (self.chat_text + event.text)[:CHAT_MAX]
+                return True
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_BACKSPACE:
+                    self.chat_text = self.chat_text[:-1]
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    self.send_chat()
+                elif event.key == pygame.K_ESCAPE:
+                    self.chat_focus = False
+                return True
+            return False
         if self.page != "join" or self.pad is not None:
             return False
         if event.type == pygame.TEXTINPUT:

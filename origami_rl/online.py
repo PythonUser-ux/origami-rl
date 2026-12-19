@@ -95,21 +95,30 @@ def action_from(data: dict):
         return None
 
 
-def room_config(settings, people: int, watchers=()) -> dict:
+HUMAN = "human:"   # an opponent seat given to a person in the room: "human:<their id>"
+
+
+def seated_people(settings) -> list[str]:
+    """The ids of the people in the room given an opponent seat on the start screen."""
+    return [kind[len(HUMAN):] for kind in settings.seat_opponents() if kind.startswith(HUMAN)]
+
+
+def room_config(settings, me: str = "", present=()) -> dict:
     """The start screen's choices as the room's settings: its deck, Characters and
-    Objectives, and its opponent seats as computer players (after the `people` who play:
-    with 3 players set and 2 people, 1 computer player). `watchers`: the people in the
-    room left out of the game (their ids): they watch."""
+    Objectives, and its opponent seats: people of the room ("human:<id>") and computer
+    players. The people `present` in the room (their ids) without a seat, other than
+    you (`me`), only watch: "watchers"."""
     if any(settings.customised(key) for key in FAMILY_KEYS):
         raise ValueError(t("online_no_custom"))
     bots = []
     for kind, name in zip(settings.seat_opponents(), settings.seat_names()):
-        if people + len(bots) >= settings.players:
-            break
+        if kind.startswith(HUMAN):
+            continue
         if kind.startswith("ai:"):
             bots.append({"kind": "ai", "ai": kind[3:], "name": name})
         else:
             bots.append({"kind": kind, "name": name})
+    watchers = set(present) - {me} - set(seated_people(settings))
     return {"families": {k: n for k, n in settings.copies.items() if n > 0},
             "characters": sorted(settings.characters), "bots": bots,
             "objectives": bool(settings.objectives),
