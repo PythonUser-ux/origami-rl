@@ -695,6 +695,13 @@ async function advance(deps: Deps, room: Room, s: GameState, table: ActionTable)
 /** The starting hands as dealt (RULES.md §2: face up, so everybody may see them), and who
  *  starts. Rebuilt from the seed: the same seed deals the same cards. The page replays
  *  the deal once, card by card, at the start of the game. */
+/** Whose card, and which, the top question comes from: its own (Unicorno and the like ask
+ *  everyone, and the others' effects come in between), else the game's. */
+function causeOf(top: { cause?: [number, string] | null }, s: { cause: [number, string] | null }) {
+  const cause = top.cause ?? s.cause;
+  return cause ? { seat: cause[0], card: cause[1] } : null;
+}
+
 function openingDeal(room: Room) {
   try {
     const start = newGame(room.seed, room.variant, room.seats.length);
@@ -769,7 +776,7 @@ export function view(room: Room, person: Person | null, now: number, catalog: un
         pay: top.kind === "pay" && top.card ? paymentRange(top.card, top.discount, s) : null,
         direction: top.direction, cards: top.cards.map((c) => c.name),
         // whose card, and which, the question comes from ("because of Mario's Zebra")
-        cause: s.cause ? { seat: s.cause[0], card: s.cause[1] } : null } : null,
+        cause: causeOf(top, s) } : null,
       legal: mine ? legalActions(s).map((a) => ({ n: table.encode(a), a })) : [],
       // On your turn a Draw Line card worth up to this many folds can be drawn in one click
       // (Draw, then take it), as in the game window. 0: not now (not Nobile giallo's turn either,

@@ -778,7 +778,12 @@ function everyoneFrom(s: GameState, who: number): number[] {
 }
 
 function pushForEveryone(s: GameState, who: number, make: (seat: number) => Decision[]): void {
-  for (const seat of everyoneFrom(s, who).reverse()) for (const d of make(seat)) s.pending.push(d);
+  for (const seat of everyoneFrom(s, who).reverse()) {
+    for (const d of make(seat)) {
+      d.cause = s.cause;     // (the others' effects may come in between)
+      s.pending.push(d);
+    }
+  }
 }
 
 // --- Special Actions -------------------------------------------------------------------------

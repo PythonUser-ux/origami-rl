@@ -447,6 +447,16 @@ def test_unicorno_everyone_reuses_one_of_their_visible_instant_effects():
     assert game.decider != i and legal_actions(game) == [Pass()]  # nothing visible to reuse
 
 
+def test_unicorno_asks_each_player_because_of_the_unicorno_even_after_other_effects():
+    game, me, i = table([c("Unicorno"), R], cols=[[c("Gatto")], []])
+    seat(game, i, 1).collections = [[c("Gatto")], []]
+    play(game, c("Unicorno"), [R], collection=1)
+    apply_action(game, UseEffect())
+    apply_action(game, CopyEffect(c("Gatto")))
+    game.cause = (i, "Gatto")           # (as if my copied effect had started another card's)
+    assert game.decider != i and game.pending[-1].cause == (i, "Unicorno")
+
+
 def test_kappa_gives_five_to_the_player_with_most_legendary_origami():
     game, me, i = table([])
     me.collections = [[c("Kappa")], [c("Fenice")]]

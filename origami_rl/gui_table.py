@@ -831,7 +831,8 @@ class Screen:
 
 def cause_text(game: Controller) -> str:
     """" (because of Mario's Zebra)": which card, and whose, the question comes from."""
-    cause = game.state.cause
+    top = game.state.pending[-1] if game.state.pending else None
+    cause = (top.cause if top is not None and top.cause else None) or game.state.cause
     # (the hand limit and the Objectives come at the end of a turn, not from a card)
     if cause is None or game.state.pending[-1].kind in ("hand_limit", "objective"):
         return ""

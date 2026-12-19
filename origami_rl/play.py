@@ -168,6 +168,8 @@ def describe_decision(state: GameState) -> str:
         return t("ask_use_effect", card=d.card.name)
     if d.kind == TAKE_OR_PLAY:
         return t("ask_take_or_play", family=family_name(d.family))
+    if d.kind == COPY and d.rule == "own":     # Unicorno: only your own effects
+        return t("ask_copy_own")
     simple = {TAKE_POOL: "ask_take_pool", DISCARD_POOL: "ask_choose_pool",
               TAKE_BACK: "ask_take_back", TAKE_DISCARD: "ask_take_discard", COPY: "ask_copy",
               MOVE_TO: "ask_move_to", CHOOSE_PLAYER: "ask_choose_player", WOLF: "ask_wolf",

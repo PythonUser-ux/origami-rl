@@ -1338,6 +1338,7 @@ function question(d: Any, g: Any): string {
     case "take_or_play": return t("ask_take_or_play", { family: fam });
     case "give": return t(d.direction === 1 ? "ask_give_left" : "ask_give_right");
     case "pick": return t(d.rule === "own" ? "ask_pick_own" : "ask_pick_any");
+    case "copy": return t(d.rule === "own" ? "ask_copy_own" : "ask_copy");   // own: Unicorno
     default: {
       const simple: Record<string, string> = { take_pool: "ask_take_pool", discard_pool: "ask_choose_pool",
         take_back: "ask_take_back", take_discard: "ask_take_discard", copy: "ask_copy", move_to: "ask_move_to",

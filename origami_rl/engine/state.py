@@ -78,6 +78,9 @@ class Decision:
     rule: str = ""              # extra detail: TAKE filter, AUTO job, PICK scope, follow-up...
     direction: int = 0          # GIVE: +1 = to the left (next player), -1 = to the right
     cards: list = field(default_factory=list)  # paid cards (Maiale, Tricheco), etc.
+    # (seat, card name) whose effect asks this, when the game's `cause` may have moved on
+    # by the time it is answered (Unicorno asks everyone; their effects come in between)
+    cause: tuple | None = field(default=None, compare=False)
 
 @dataclass
 class PlayerState:

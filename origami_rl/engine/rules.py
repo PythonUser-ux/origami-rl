@@ -1014,6 +1014,7 @@ def _push_for_everyone(state: GameState, who: int, make) -> None:
     (The to-do list is last-in-first-out, so they are pushed in reverse order.)"""
     for seat in reversed(_everyone_from(state, who)):
         for decision in make(seat):
+            decision.cause = state.cause     # (the others' effects may come in between)
             state.pending.append(decision)
 
 

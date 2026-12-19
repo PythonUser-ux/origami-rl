@@ -41,6 +41,9 @@ export interface Decision {
   rule: string;
   direction: number;
   cards: Card[];
+  // [seat, card name] whose effect asks this, when the game's `cause` may have moved on
+  // by the time it is answered (Unicorno asks everyone; their effects come in between)
+  cause?: [number, string] | null;
 }
 
 /** A Decision with Python's default values for every field not given. */
