@@ -552,3 +552,17 @@ def test_a_training_with_a_league(tmp_path):
         assert run.status == "done", run.status
         played = sum(m["games"] for m in run.league.members)
         assert played == 3 * 6 and len(run.league.past) == 1   # a snapshot at the start
+
+
+def test_the_time_to_the_next_test():
+    """Tests come every eval_every updates (and after the last): the guess counts the
+    updates still to play before the next one, the one being played included."""
+    from types import SimpleNamespace
+    from origami_rl.training.lab import Settings, next_test, time_to_next_test
+    run = SimpleNamespace(settings=Settings(eval_every=10), update=0, target=25,
+                          update_seconds=[])
+    assert time_to_next_test(run) is None              # nothing to go by yet
+    run.update_seconds = [6.0, 6.0, 6.0, 6.0, 60.0]      # (60: an outlier, left out)
+    for done, test, seconds in ((3, 10, 42), (10, 20, 60), (19, 20, 6), (21, 25, 24)):
+        run.update = done
+        assert next_test(run) == test and time_to_next_test(run) == seconds

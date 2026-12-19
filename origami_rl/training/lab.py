@@ -156,6 +156,22 @@ def time_left(run) -> float | None:
     return left
 
 
+def next_test(run) -> int:
+    """The update after which the next test is played: the next multiple of eval_every,
+    or the last update if that comes first."""
+    every = run.settings.eval_every
+    return min(run.target, (run.update // every + 1) * every)
+
+
+def time_to_next_test(run) -> float | None:
+    """Seconds until the next test starts (a guess), or None before the first update
+    ends: the typical update x the updates still to play before it (the one being
+    played included, as in time_left)."""
+    if not run.update_seconds:
+        return None
+    return typical_mean(run.update_seconds) * (next_test(run) - run.update)
+
+
 def is_universal(meta: dict | None) -> bool:
     """Is this saved AI a general one (any conditions)?"""
     return bool(meta and meta.get("universal"))
