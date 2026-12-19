@@ -430,6 +430,7 @@ class OnlineGame:
         """The public table right after one move."""
         self._line(frame)
         snap, s = frame["snap"], self.state
+        before = self._public()
         s.draw_line = [card(c) for c in snap["l"]]
         count, top = snap["dn"], snap["d"]
         s.discard = (s.discard[:count - 1] + [card(top)]) if count else []
@@ -442,9 +443,48 @@ class OnlineGame:
             player.collections = [[card(c) for c in col] for col in p["c"]]
             if self.seat(i) != YOU:
                 player.hand = [HIDDEN] * p["h"]
+        self._follow_your_hand(before, snap["p"][self.me]["h"])
         s.current_player = self.seat(frame["seat"])
         s.pending = [Decision(MAIN, player=self.seat(frame["seat"]))]
         self._legal = []
+
+    def _public(self) -> dict:
+        """Where the cards everybody sees are: {place: [cards]} (to see what moved)."""
+        s = self.state
+        out = {"line": list(s.draw_line), "pool": list(s.pool),
+               "pile": s.discard[-1:], "in_play": [s.in_play] if s.in_play else []}
+        for i, p in enumerate(s.players):
+            for j, col in enumerate(p.collections):
+                out[f"col{i}.{j}"] = list(col)
+        out["pile_n"] = len(s.discard)
+        return out
+
+    def _follow_your_hand(self, before: dict, size: int) -> None:
+        """A frame only says how many cards your hand has: keep its cards in step, so a
+        card you pay or play leaves your hand as it lands (and flies FROM your hand),
+        and a card you take from the Draw Line or the pile comes in at once. (A card from
+        the deck is unknown here: it comes with the next view.)"""
+        hand, now = self.state.players[YOU].hand, self._public()
+        arrived, left = [], []
+        for place in now:
+            if place == "pile_n":
+                continue
+            old, new = list(before.get(place, [])), list(now[place])
+            if place == "pile":                     # only the top card is known
+                grew, shrank = now["pile_n"] > before["pile_n"], now["pile_n"] < before["pile_n"]
+                old, new = ([] if grew else old if shrank else [], new if grew else [])
+            for c in old:
+                if c in new:
+                    new.remove(c)
+                else:
+                    left.append(c)
+            arrived += new
+        for c in arrived:                           # out of your hand
+            if len(hand) > size and c in hand:
+                hand.remove(c)
+        for c in left:                              # into it (left one place, landed nowhere)
+            if len(hand) < size and c not in arrived and c is not HIDDEN:
+                hand.append(c)
 
     def _apply_view(self, view: dict) -> None:
         """Everything you may see now: the table, your hand, your choices."""

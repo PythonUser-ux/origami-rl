@@ -345,3 +345,20 @@ def test_a_new_online_game_shows_its_deal_face_up():
     assert [s for s, _ in deal.order] == [0, 1, 2, 0]   # one card each, round the table
     view["log"] = [{"n": 0, "seat": 1, "a": {"t": "StartDraw"}}]   # you moved: no deal again
     assert OnlineGame(FakeNet(), view).opening() is None
+
+
+def test_your_own_replayed_moves_take_the_cards_out_of_your_hand():
+    """A card you pay goes from your hand to the pile in the same frame (so it flies
+    from your hand, not from the deck); a card you take from the line comes in."""
+    game = OnlineGame(FakeNet(), game_view(me=1, hand=("Granchio", "Delfino")))
+    def frame(n, line, pile, hands):
+        return {"n": n, "seat": 1, "at": 0, "a": {"t": "Pay"},
+                "snap": {"l": line, "d": pile[-1] if pile else None, "dn": len(pile), "k": 30,
+                         "r": 0, "ip": None, "pl": [],
+                         "p": [{"c": [[], []], "s": 0, "h": h} for h in hands]}}
+    game._apply_frame(frame(1, ["Pesciolino", "Calamaro"], ["Delfino"], [2, 1, 4]))
+    assert [c.name for c in game.state.players[0].hand] == ["Granchio"]
+    game._apply_frame(frame(2, ["Pesciolino", "Squalo"], ["Delfino"], [2, 2, 4]))
+    assert [c.name for c in game.state.players[0].hand] == ["Granchio", "Calamaro"]
+    game._apply_frame(frame(3, ["Pesciolino", "Squalo"], ["Delfino"], [2, 2, 4]))
+    assert len(game.state.players[0].hand) == 2      # nothing moved: nothing changes
