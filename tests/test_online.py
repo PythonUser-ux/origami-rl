@@ -134,6 +134,7 @@ def test_the_room_gets_the_start_screen_s_game():
 def test_join_play_and_back_to_the_room(tmp_path):
     """The screen: join, the room, a game starts (the table), it ends (the room again)."""
     pygame.init()
+    pygame.display.set_mode((1440, 900))     # (the family symbols need a window)
     from origami_rl.gui_online import OnlineScreen
     room = {"phase": "lobby", "me": -1, "you": {"pub": "p", "admin": True}, "game": None,
             "people": [{"pub": "p", "name": "Ann", "color": "#22c55e", "admin": True,
