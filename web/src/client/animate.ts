@@ -6,7 +6,21 @@
 // Cards that are new in a row (the Draw Line refilling, a card arriving in your hand) also
 // slide in, with the "enter" CSS class.
 
-export const reduceMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+/** No moving cards: the player switched the animations off (the button at the top), or the
+ *  computer asks for less motion. */
+export const reduceMotion = () => !animationsOn()
+  || (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+
+// The animations switch, remembered on this device; <body class="no-anim"> stops the CSS ones too.
+let animations = localStorage.getItem("origami.animations") !== "off";
+document.body.classList.toggle("no-anim", !animations);
+export const animationsOn = () => animations;
+export function toggleAnimations(): boolean {
+  animations = !animations;
+  localStorage.setItem("origami.animations", animations ? "on" : "off");
+  document.body.classList.toggle("no-anim", !animations);
+  return animations;
+}
 export const FLY_MS = 550;
 
 interface Flight {

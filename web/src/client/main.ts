@@ -9,8 +9,8 @@
 
 import { t, setLang, lang, familyName } from "./i18n.ts";
 import { familyIcon, familyMarker, rich } from "./symbols.ts";
-import { music, play, playMove, soundOn, toggleSound } from "./sounds.ts";
-import { plan, fly, fresh } from "./animate.ts";
+import { music, musicOn, play, playMove, soundOn, toggleMusic, toggleSound } from "./sounds.ts";
+import { plan, fly, fresh, animationsOn, reduceMotion, toggleAnimations } from "./animate.ts";
 import { chosenObjectives, deckContents, hasObjectives, objectivesCount, objectivesSuffix, withoutObjectives } from "../engine/cards.ts";
 import { OBJECTIVES } from "../engine/objectives.ts";
 import { STARTING_FOLDS } from "../engine/state.ts";
@@ -335,6 +335,12 @@ function languageMenu(): HTMLElement {
   return menu;
 }
 
+/** A small on/off button of the top bar (music, animations): crossed out when off. */
+function switchButton(label: string, on: boolean, toggle: () => void, symbol: string): HTMLElement {
+  return h("button", { type: "button", class: `ghost switch${on ? "" : " off"}`, title: label,
+    "aria-label": label, "aria-pressed": on, onclick: () => { toggle(); render(true); } }, symbol);
+}
+
 /** The bar at the top. During a game (playing = true) it is half as tall and has no
  *  language button: the table needs the room. */
 function topBar(playing = false) {
@@ -342,6 +348,8 @@ function topBar(playing = false) {
     view?.you ? h("span", { class: "who-am-i" }, dot(view.you.color), view.you.name, view.you.admin ? " ★" : "") : null,
     h("button", { type: "button", class: "ghost", "aria-label": t("sound"), "aria-pressed": soundOn(),
       onclick: () => { toggleSound(); render(true); } }, soundOn() ? "🔊" : "🔇"),
+    switchButton(t("music"), musicOn(), () => toggleMusic(), "♫"),
+    switchButton(t("animations"), animationsOn(), () => toggleAnimations(), "⇢"),
     playing ? null : languageMenu(),
     playing && window.innerWidth >= DESK_MIN_WIDTH ? h("button", { type: "button", class: "ghost", onclick: toggleLayout,
       title: t(wantsDesk() ? "layout_phone" : "layout_desk") }, wantsDesk() ? "📱" : "🖥") : null,
@@ -1080,6 +1088,11 @@ function showDeal(deal: Any, v: Any) {
     end();
   } }, t("deal_skip")));
   document.body.append(box);
+  if (reduceMotion()) {           // animations off: the whole deal at once
+    while (k < order.length) give(false);
+    end();
+    return;
+  }
   timer = window.setTimeout(step, 300);
 }
 

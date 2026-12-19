@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 
 import pygame
 
+from origami_rl import prefs
+
 FLY_MS = 500          # how long a card flies
 PAUSE_MS = 250        # between two flights, and before the next move after a flight
 MAX_FLIGHTS = 12      # more arrivals at once (a new deal, a big jump): no animation
@@ -198,6 +200,9 @@ class Flights:
             return
         moves = compare(self.before, now)
         self.before = now
+        if not prefs.get("animations"):   # switched off: the cards are simply there
+            self.active = []
+            return
         self.active = [f for f in self.active if ms - f.began < FLY_MS + PAUSE_MS]
         if len(moves) > MAX_FLIGHTS:
             return

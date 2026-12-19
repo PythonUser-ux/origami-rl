@@ -76,13 +76,21 @@ let track: HTMLAudioElement | null = null;
 let fading: number | undefined;
 let fadingTrack: HTMLAudioElement | null = null;
 let musicWanted = false;
+let musicEnabled = localStorage.getItem("origami.music") !== "off";   // the 🎵 button
+export const musicOn = () => musicEnabled;
+export function toggleMusic(): boolean {
+  musicEnabled = !musicEnabled;
+  localStorage.setItem("origami.music", musicEnabled ? "on" : "off");
+  music(musicWanted);
+  return musicEnabled;
+}
 let trackIndex = 0;   // which of TRACKS is playing: when it ends, the next one plays
 
 /** Call it after every change of the page: true while a game is being played. The music
  *  starts when it becomes true and fades out when it becomes false (game over, left, sound off). */
 export function music(wanted: boolean) {
   musicWanted = wanted;
-  wanted = wanted && enabled;
+  wanted = wanted && enabled && musicEnabled;
   if (wanted === (track !== null)) return;
   clearInterval(fading);
   fadingTrack?.pause();     // (a track still fading out stops now)

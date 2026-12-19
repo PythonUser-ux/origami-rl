@@ -25,6 +25,7 @@ from origami_rl.gui_flags import LANGUAGE_NAMES, draw_flag
 from origami_rl.play import describe_action, describe_decision
 from origami_rl.gui_controller import OPPONENT, UNDO, YOU, Controller, DrawTake, payment_ways
 from origami_rl.gui_flights import Flights, Snapshot
+from origami_rl import prefs
 
 CARD_DIR = Path("assets/cards")
 OBJECTIVE_DIR = Path("assets/objectives")   # photos of the Objective cards: <key>.jpg
@@ -57,6 +58,7 @@ GLOW = (255, 214, 0)
 SHADOW = (10, 40, 25)
 BUTTON = (40, 60, 90)
 BUTTON_HOVER = (70, 100, 150)
+OFF = (140, 150, 160)                # a switched-off button's picture
 
 OPPONENT_DELAY_MS = 650             # pause between the opponent's moves, so you can follow
 
@@ -296,6 +298,8 @@ class Screen:
                 if grown.collidepoint(hover_pos):
                     hovered = was
         ease = 1 - 0.5 ** (max(0, ms - self._hand_ms) / 35)   # half the way every 35 ms
+        if not prefs.get("animations"):
+            ease = 1                                         # (switched off: at once)
         self._hand_ms = ms
         motion = {}
         left_room = min(HAND_SPREAD, base[0].x - 6) if base else 0   # (not off the window)
@@ -850,8 +854,24 @@ class Screen:
                               bar.w, max(8, bar.h * part)), border_radius=2)
         return top - 28
 
+    def switch_buttons(self, hover_pos):
+        """Two small switches left of the language button: music and animations. A red
+        slash over the picture: switched off."""
+        for i, (key, picture) in enumerate([("music", _music_note), ("animations", _motion)]):
+            rect = pygame.Rect(self.width - 74 - 44 * (i + 1), 6, 38, 28)
+            on = prefs.get(key)
+            pygame.draw.rect(self.surface, BUTTON_HOVER if rect.collidepoint(hover_pos)
+                             else BUTTON, rect, border_radius=6)
+            picture(self.surface, rect.center, GLOW if on else OFF)
+            if not on:
+                pygame.draw.line(self.surface, (220, 60, 60), (rect.x + 9, rect.bottom - 5),
+                                 (rect.right - 9, rect.y + 5), 3)
+            self.targets.append(Target(rect, None, None,
+                                       on_click=lambda k=key: prefs.toggle(k)))
+
     def language_button(self, hover_pos):
         """The flag of the language in use, top right: a click opens the language menu."""
+        self.switch_buttons(hover_pos)
         rect = pygame.Rect(self.width - 74, 6, 64, 28)
         self._language_hover = hover_pos
         lit = rect.collidepoint(hover_pos) or self.language_open
@@ -925,6 +945,23 @@ def cause_text(game: Controller) -> str:
     if seat == YOU:
         return " " + t("cause_yours", card=card)
     return " " + t("cause_other", card=card, name=game.name(seat))
+
+
+def _music_note(surface, center, colour) -> None:
+    """A small pair of music notes (♫), drawn: fonts may not have the sign."""
+    x, y = center
+    for dx in (-6, 5):
+        pygame.draw.circle(surface, colour, (x + dx - 2, y + 6), 3)
+        pygame.draw.line(surface, colour, (x + dx, y + 6), (x + dx, y - 7), 2)
+    pygame.draw.line(surface, colour, (x - 6, y - 7), (x + 5, y - 9), 3)
+
+
+def _motion(surface, center, colour) -> None:
+    """A card moving (speed lines behind it): the animations."""
+    x, y = center
+    pygame.draw.rect(surface, colour, (x + 1, y - 8, 10, 15), width=2, border_radius=2)
+    for dy, length in ((-4, 9), (0, 12), (4, 9)):
+        pygame.draw.line(surface, colour, (x - 2 - length, y + dy), (x - 3, y + dy), 2)
 
 
 def hand_limit_why(game: Controller, seat: int) -> str:

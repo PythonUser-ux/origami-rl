@@ -39,3 +39,30 @@ def test_a_game_plays_a_random_track_of_assets_music(tmp_path, monkeypatch):
     player.music(False)
     player.music(False)
     assert calls == [("fadeout", 1200)]
+
+
+def test_the_switches_are_remembered(tmp_path):
+    from origami_rl import prefs
+    assert prefs.get("music") and prefs.get("animations")      # on, the first time
+    assert prefs.toggle("animations") is False
+    prefs._values = None                                        # (as a new window)
+    assert prefs.get("animations") is False and prefs.get("music")
+
+
+def test_animations_off_the_cards_are_simply_there():
+    """No flights (nothing hidden, nothing to wait for) and the whole deal at once."""
+    import pygame
+    from origami_rl import prefs
+    from origami_rl.gui_flights import Flights, Snapshot
+    from origami_rl.gui_deal import Deal
+    from origami_rl.engine.cards import build_deck
+    prefs.toggle("animations")
+    card = build_deck("sea_x1")[0]
+    flights = Flights()
+    before = Snapshot(deck=pygame.Rect(0, 0, 10, 10), discard=[], discard_rect=pygame.Rect(50, 0, 10, 10))
+    after = Snapshot(deck=pygame.Rect(0, 0, 10, 10), discard=[card], discard_rect=pygame.Rect(50, 0, 10, 10))
+    flights.update("game", before, 0)
+    flights.update("game", after, 10)
+    assert flights.active == [] and flights.free_at() == 0 and flights.hidden(10) == set()
+    deal = Deal(None, 0, opening=([[card], [card, card]], 0))
+    assert deal.dealt(0) == len(deal.order) == 3

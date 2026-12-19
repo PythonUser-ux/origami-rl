@@ -31,3 +31,5 @@ node_modules/
 
 # music for the games: your own tracks (licence of the source site, not this repository)
 assets/music/
+# the window's music / animations switches
+.window_prefs.json

@@ -29,7 +29,7 @@ from origami_rl.i18n import get_language, next_language, set_language, t
 from origami_rl.gui_lab import LabScreen, set_lab_width
 from origami_rl.gui_online import OnlineScreen
 from origami_rl.gui_setup import SetupScreen, Settings
-from origami_rl import gui_tutorial, gui_deal
+from origami_rl import gui_tutorial, gui_deal, prefs
 from origami_rl.sounds import Sounds
 
 # The game's logic and its table now live in their own files; these names are imported
@@ -493,7 +493,8 @@ def main() -> None:
         lab_page, menu_x = place_screens(canvas_w)   # (a click may have changed the page)
         mouse = in_menu(to_canvas(pygame.mouse.get_pos(), area, canvas_w))
         # Music while a game is played (a random track each game; off when it ends)
-        sounds.music(mode == "game" and game is not None and not game.over and sounds.enabled)
+        sounds.music(mode == "game" and game is not None and not game.over and sounds.enabled
+                     and prefs.get("music"))
         if mode == "setup":
             setup.draw(mouse)
         elif mode == "lab":

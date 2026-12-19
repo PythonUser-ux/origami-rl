@@ -12,6 +12,7 @@ import pygame
 
 from origami_rl.engine.state import STARTING_FOLDS
 from origami_rl.i18n import t
+from origami_rl import prefs
 
 CARD_MS = 420          # one card every this many milliseconds
 GOLD = (255, 214, 0)
@@ -52,7 +53,9 @@ class Deal:
         self.go_rect = pygame.Rect(0, 0, 0, 0)
 
     def dealt(self, now: int) -> int:
-        """How many cards have been dealt by now."""
+        """How many cards have been dealt by now (animations off: all of them at once)."""
+        if not prefs.get("animations"):
+            return len(self.order)
         return min(len(self.order), max(0, (now - self.start) // CARD_MS + 1))
 
     def finished(self, now: int) -> bool:
