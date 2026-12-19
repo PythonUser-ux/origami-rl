@@ -324,7 +324,9 @@ class Screen:
         self.text(t("deck", n=len(s.deck)), (20, MID_Y - 24), self.small)
         self.images.blit_back(self.surface, ((20, MID_Y), BIG))
         draw = next((a for a in legal if isinstance(a, StartDraw)), None)
-        if draw is not None:     # no Draw button: the deck itself glows and is clicked
+        # Drawing = clicking a Draw Line card (below). The deck is clicked only to draw
+        # with Nobile giallo's "replace a line card first", which a card click skips.
+        if draw is not None and active(s, "nobile_giallo") and s.draw_line:
             deck = pygame.Rect((20, MID_Y), BIG)
             self.images.ring(self.surface, GLOW, deck.inflate(6, 6), 4, 8)
             self.targets.append(Target(deck, None, draw))

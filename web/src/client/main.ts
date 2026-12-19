@@ -837,6 +837,7 @@ function renderGame() {
   const hot = (m: Map<string, Any[]>, name: string) => (m.has(name) ? () => pickFrom(m.get(name)!) : undefined);
   // Your turn: a Draw Line card you could draw glows, and one click draws it (Draw, then take it)
   const quick = (c: string) => !!drawX && g.quickDraw > 0 && (deckFolds[c] ?? 99) <= g.quickDraw;
+  const deckDraw = drawX && (g.characters ?? []).includes("Nobile giallo") && g.line.length ? drawX : null;
   const lineClick = (c: string) => onLine.has(c) ? hot(onLine, c) : quick(c) ? () => quickDraw(drawX.n, c) : undefined;
 
   // cards that just arrived in the Draw Line or in your hand slide in
@@ -854,9 +855,10 @@ function renderGame() {
 
   const table = h("section", { class: "table" },
     h("div", { class: "piles" },
-      // no Draw button: the deck itself glows and is clicked (as in the local game)
+      // Drawing = clicking a Draw Line card. The deck is clicked only to draw with Nobile
+      // giallo's "replace a line card first", which a card click skips (as in the game window)
       h("div", { class: "pile", "data-zone": "deck" }, card(null, { small: true, label: String(g.deck),
-        hot: !!drawX, onClick: drawX ? () => choose(drawX.n) : () => {} }), h("small", {}, t("deck"))),
+        hot: !!deckDraw, onClick: deckDraw ? () => choose(deckDraw.n) : () => {} }), h("small", {}, t("deck"))),
       h("div", { class: "pile", "data-zone": "discard" }, g.discard.length ? card(g.discard[g.discard.length - 1], { small: true, label: String(g.discard.length),
         onClick: () => showList(t("discard"), [...g.discard].reverse()) }) : h("div", { class: "empty small" }), h("small", {}, t("discard"))),
       g.rice ? h("div", { class: "pile" }, card("Carta di riso", { small: true, label: String(g.rice) }), h("small", {}, t("rice"))) : null,

@@ -80,7 +80,7 @@ LESSONS = {
         "en": ("Your turn: one action",
                "On your turn you do ONE of these things:"
                "\n1. DRAW: take cards from the Draw Line worth 4 folds at most in total. Click "
-               "a card of the line, or the deck (it glows)."
+               "a card of the line: it comes into your hand, then you may take more."
                "\n2. PLAY an origami from your hand: you pay its cost by discarding OTHER cards "
                "from your hand whose folds add up to exactly that cost. Click the card in your hand."
                "\n3. Use a SPECIAL ACTION of a card on top of one of your collections (you have "
@@ -90,7 +90,7 @@ LESSONS = {
         "it": ("Il tuo turno: una sola azione",
                "Nel tuo turno fai UNA di queste cose:"
                "\n1. PESCARE: prendi dalla fila carte per 4 pieghe al massimo in tutto. Clicca "
-               "una carta della fila, o il mazzo (si illumina)."
+               "una carta della fila: ti va in mano, poi puoi prenderne altre."
                "\n2. GIOCARE un origami dalla mano: ne paghi il costo scartando ALTRE carte "
                "della mano le cui pieghe danno esattamente quel costo. Clicca la carta nella mano."
                "\n3. Usare l'AZIONE SPECIALE di una carta in cima a una tua collezione (per ora "
