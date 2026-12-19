@@ -485,16 +485,23 @@ class ChartMixin:
         update, result = min(tests, key=lambda ur: abs(point(ur[0], 0)[0] - hover[0]))
         x = point(update, 0)[0]
         pygame.draw.line(self.surface, TEXT_2, (x, plot.y), (x, plot.bottom), 1)
+        shown = [k for k in kinds if k in result]
+        colors = series_colors(kinds)
         lines = [t("lab_hover", u=update)] + [
             f"{t('lab_session_vs', name=self._fit(opponent_label(k), 150))}: {fmt(result[k])}"
-            for k in kinds if k in result]
+            for k in shown]
         session = self._session_at(sessions, update)
         if session is not None:   # how it trained then: in its own line under the chart
             self.hover_info = session_details(session)
-        width = max(self.small.size(line)[0] for line in lines) + 20
+        mark = 26   # room for a short stroke of each opponent's colour, as in the legend
+        width = max(self.small.size(line)[0] for line in lines) + 20 + mark
         box = pygame.Rect(min(x + 10, plot.right - width), plot.y + 8, width,
                           10 + 20 * len(lines))
         pygame.draw.rect(self.surface, PANEL, box, border_radius=6)
         pygame.draw.rect(self.surface, GRID, box, width=1, border_radius=6)
         for i, line in enumerate(lines):
-            self.text(line, (box.x + 10, box.y + 6 + i * 20), self.small, TEXT)
+            y = box.y + 6 + i * 20
+            if i:   # (the first line is the update: no colour)
+                pygame.draw.line(self.surface, colors[shown[i - 1]], (box.x + 10, y + 9),
+                                 (box.x + 28, y + 9), 3)
+            self.text(line, (box.x + 10 + mark, y), self.small, TEXT)
