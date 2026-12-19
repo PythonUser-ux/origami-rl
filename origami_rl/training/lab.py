@@ -585,6 +585,8 @@ class TrainingRun:
         s = self.settings
         if self.resume is None:
             self._test(network)  # update 0: how good is it before learning anything?
+        else:
+            self._remeasure_best(network)
         self.updates_began = time.time()
         for update in range(self.start_update + 1, self.target + 1):
             if self._stop.is_set():
@@ -630,6 +632,30 @@ class TrainingRun:
                 self.test_seconds.append(time.time() - played)
             self.update_seconds.append(played - began)
             self.last_update_done = time.time()   # this update is over (test included)
+
+    def _remeasure_best(self, network: PolicyNetwork) -> None:
+        """Continuing with test opponents the best version was never measured against
+        (e.g. Specialists added): test the best version now against ALL of this
+        session's opponents. Otherwise "best" would be judged only on the opponents both
+        happen to share (better_than), and a version that beats Greedy a bit more but
+        loses more to everyone else would become the best."""
+        new = [k for k in self.settings.tests if k != START and k not in (self.best or {})]
+        best_file = self.folder / f"{self.meta['id']}.pt"
+        if not new or not self.best or not best_file.exists():
+            return   # nothing new to measure (or no best yet: the first test sets it)
+        best = copy.deepcopy(network)   # the same architecture...
+        best.load_state_dict(torch.load(best_file))   # ...with the best version's weights
+        seeds = list(range(TEST_SEED, TEST_SEED + self.settings.eval_games))  # same games
+        self.testing = True
+        try:
+            both = {kind: self.games.test(best, kind, seeds,
+                                          self.start_weights if kind == START else None)
+                    for kind in self.settings.tests}
+        finally:
+            self.testing = False
+        self.best = {kind: rate for kind, (rate, _) in both.items()}
+        self.best_margins = {kind: margin for kind, (_, margin) in both.items()}
+        self._save(None)   # (best_update stays: the same version, measured on more)
 
     def _test(self, network: PolicyNetwork) -> None:
         """Test the network's best play (no exploring) against both baselines; keep the

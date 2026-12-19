@@ -608,3 +608,35 @@ def test_a_training_keeps_the_computer_awake_until_it_ends(tmp_path, monkeypatch
     broken = TrainingRun(Conditions("razza_only"), replace(TINY, tests=()), folder=tmp_path)
     broken.run()                                   # (no test opponent: an error)
     assert broken.status.startswith("error") and asked == [busy, normal]
+
+
+def test_continuing_with_new_test_opponents_remeasures_the_best(tmp_path, monkeypatch):
+    """A new best must beat the old one against ALL the current tests: when a Continue
+    adds opponents, the best version is first tested against them too."""
+    from dataclasses import replace
+    first = TrainingRun(Conditions("razza_only"), replace(TINY, tests=("greedy",)),
+                        folder=tmp_path)
+    first.run()
+    meta = list_models(tmp_path)[0]
+    assert set(meta["best"]) == {"greedy"}
+    measured = []
+    original = TrainingRun._remeasure_best
+
+    def spy(self, network):
+        before = dict(self.best)
+        original(self, network)
+        measured.append((before, dict(self.best)))
+
+    monkeypatch.setattr(TrainingRun, "_remeasure_best", spy)
+    same = TrainingRun(Conditions("razza_only"), replace(TINY, tests=("greedy",)),
+                       folder=tmp_path, resume=meta)
+    same.run()
+    assert measured[-1][0] == measured[-1][1]   # the same tests: nothing re-measured
+    meta = list_models(tmp_path)[0]
+    more = TrainingRun(Conditions("razza_only"), replace(TINY, tests=("greedy", "random")),
+                       folder=tmp_path, resume=meta)
+    more.run()
+    assert more.status == "done"
+    before, after = measured[-1]
+    assert set(before) == {"greedy"} and set(after) == {"greedy", "random"}
+    assert set(list_models(tmp_path)[0]["best"]) == {"greedy", "random"}
