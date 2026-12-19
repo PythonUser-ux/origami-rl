@@ -566,3 +566,45 @@ def test_the_time_to_the_next_test():
     for done, test, seconds in ((3, 10, 42), (10, 20, 60), (19, 20, 6), (21, 25, 24)):
         run.update = done
         assert next_test(run) == test and time_to_next_test(run) == seconds
+
+
+def test_the_last_version_is_saved_after_every_test(tmp_path, monkeypatch):
+    """Not only at the end: a training cut short (game closed, computer asleep) continues
+    from its last test, where its curve was saved too."""
+    import torch
+    from dataclasses import replace
+    saved = []
+    original = TrainingRun._save_last
+
+    def spy(self, network, optimizer):
+        original(self, network, optimizer)
+        last = torch.load(tmp_path / f"{self.meta['id']}.last.pt")
+        same = all(torch.equal(last["network"][k], v) for k, v in network.state_dict().items())
+        on_disk = list_models(tmp_path)[0]["updates_done"]
+        saved.append((self.update, same, on_disk))
+
+    monkeypatch.setattr(TrainingRun, "_save_last", spy)
+    run = TrainingRun(Conditions("razza_only"), replace(TINY, updates=4, eval_every=2),
+                      folder=tmp_path)
+    run.run()
+    assert run.status == "done"
+    # after the tests of updates 2 and 4 (each time the network as it is, with the curve
+    # on disk at that same update), and once more at the end
+    assert saved == [(2, True, 2), (4, True, 4), (4, True, 4)]
+    assert not list(tmp_path.glob("*.tmp"))   # (written whole, then swapped in)
+
+
+def test_a_training_keeps_the_computer_awake_until_it_ends(tmp_path, monkeypatch):
+    """Asked when it starts, given back when it ends: also when it fails."""
+    from origami_rl.training import awake
+    asked = []
+    monkeypatch.setattr(awake, "_set_state", lambda flags: asked.append(flags) or True)
+    busy, normal = awake.ES_CONTINUOUS | awake.ES_SYSTEM_REQUIRED, awake.ES_CONTINUOUS
+    run = TrainingRun(Conditions("razza_only"), TINY, folder=tmp_path)
+    run.run()
+    assert run.status == "done" and asked == [busy, normal]
+    asked.clear()
+    from dataclasses import replace
+    broken = TrainingRun(Conditions("razza_only"), replace(TINY, tests=()), folder=tmp_path)
+    broken.run()                                   # (no test opponent: an error)
+    assert broken.status.startswith("error") and asked == [busy, normal]

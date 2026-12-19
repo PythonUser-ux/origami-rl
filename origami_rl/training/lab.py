@@ -39,6 +39,7 @@ from origami_rl.engine.state import new_game
 from origami_rl.env.actions import UNIVERSAL_VARIANT, ActionTable
 from origami_rl.env.origami_env import OrigamiEnv
 from origami_rl.evaluate import evaluate
+from origami_rl.training.awake import keep_awake
 from origami_rl.training.parallel import GamePool, game_seed
 from origami_rl.training.actor_critic import Critic, actor_critic_update, ppo_update
 from origami_rl.training.reinforce import reinforce_update
@@ -434,7 +435,8 @@ class TrainingRun:
 
     def run(self) -> None:
         try:
-            self._train()
+            with keep_awake():   # the computer must not fall asleep in the middle
+                self._train()
             self.ended = time.time()
             self.status = "stopped" if self._stop.is_set() else "done"
         except Exception as problem:  # shown on screen instead of crashing the window
@@ -545,13 +547,29 @@ class TrainingRun:
         elif not self.tests or self.tests[-1][0] != self.update:
             self._test(network)  # (the last update is always tested)
         self._save(None)         # the curve and tests, even if no new best
-        # The LAST version too (and the optimizer's memory), so that the training can be
-        # continued later from exactly here. The best version stays in <id>.pt.
+        self._save_last(network, optimizer)
+
+    def _save_last(self, network: PolicyNetwork, optimizer) -> None:
+        """The LAST version (and the optimizer's memory), so that the training can be
+        continued later from exactly here; the best version stays in <id>.pt. Saved at
+        the end AND after every test: if the game is closed or the computer stops in the
+        middle, Continue starts from the last test, with the curve saved at that same
+        update. Written to a new file, then swapped in: never half a file."""
         last = {"network": network.state_dict(), "optimizer": optimizer.state_dict()}
         if self.critic is not None:   # the critic too (actor-critic, PPO)
             last.update(critic=self.critic.state_dict(),
                         critic_optimizer=self.critic_optimizer.state_dict())
-        torch.save(last, self.folder / f"{self.meta['id']}.last.pt")
+        path = self.folder / f"{self.meta['id']}.last.pt"
+        temp = path.with_name(path.name + ".tmp")
+        torch.save(last, temp)
+        for attempt in range(20):   # (Windows refuses while it is being read: retry)
+            try:
+                os.replace(temp, path)
+                return
+            except PermissionError:
+                time.sleep(0.05)
+        torch.save(last, path)
+        temp.unlink(missing_ok=True)
 
     def _updates(self, network: PolicyNetwork, optimizer) -> None:
         """The updates of this session, each with its practice games and (some) a test.
@@ -601,6 +619,7 @@ class TrainingRun:
             played = time.time()
             if update % s.eval_every == 0 or update == self.target:
                 self._test(network)
+                self._save_last(network, optimizer)   # (the curve was saved by the test)
                 self.test_seconds.append(time.time() - played)
             self.update_seconds.append(played - began)
             self.last_update_done = time.time()   # this update is over (test included)
