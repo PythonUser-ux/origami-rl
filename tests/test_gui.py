@@ -10,6 +10,7 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")  # draw into memory, not on sc
 pygame = pytest.importorskip("pygame")
 
 from origami_rl.gui import HEIGHT, WIDTH, Controller, Screen, end_message  # noqa: E402
+from origami_rl.engine.rules import StartDraw  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -25,6 +26,22 @@ WITH_CHARACTERS = ("families:sea=1,farm=1,polar=1+chars:Ninja,Attore,Geisha,Mona
                    "Lottatore di sumo,Nobile,Musicista,Pescatore,Samurai,Mercante")
 
 
+def check_clickable(screen, game) -> set:
+    """Every legal choice can be clicked, and nothing else. The Draw is a click on a Draw
+    Line card (Draw, then take it); when no line card fits, a Draw would take nothing and
+    has no place to click. Returns the clickable choices."""
+    actions = [t.action for t in screen.targets if t.action not in (None, "undo")]
+    quick = any(type(a).__name__ == "DrawTake" for a in actions)
+    clickable = {a for a in actions if type(a).__name__ != "DrawTake"}
+    if quick:
+        clickable.add(StartDraw())
+    legal = set(game.legal())
+    if not quick:
+        legal.discard(StartDraw())
+    assert clickable == legal
+    return clickable
+
+
 @pytest.mark.parametrize("variant", ["razza_only", "sea_x3", ALL_FAMILIES, WITH_CHARACTERS])
 def test_every_legal_choice_is_clickable_and_whole_games_finish(screen, variant):
     for seed in range(5):
@@ -36,8 +53,7 @@ def test_every_legal_choice_is_clickable_and_whole_games_finish(screen, variant)
                 continue
             if game.waiting_for_you():
                 screen.draw(game, (0, 0), None)
-                clickable = {t.action for t in screen.targets if t.action not in (None, "undo") and type(t.action).__name__ != "DrawTake"}
-                assert clickable == set(game.legal())  # nothing missing, nothing extra
+                clickable = check_clickable(screen, game)  # nothing missing, nothing extra
                 game.choose(rng.choice(sorted(clickable, key=str)))
             else:
                 assert game.advance_one()
@@ -115,8 +131,7 @@ def test_games_with_more_players_finish_and_everything_fits(screen, players):
     while not game.over:
         if game.waiting_for_you():
             screen.draw(game, (0, 0), None)
-            clickable = {t.action for t in screen.targets if t.action not in (None, "undo") and type(t.action).__name__ != "DrawTake"}
-            assert clickable == set(game.legal())
+            clickable = check_clickable(screen, game)
             for target in screen.targets:
                 assert window.contains(target.rect), target
             game.choose(rng.choice(game.legal()))
@@ -214,8 +229,7 @@ def test_all_families_fit_inside_the_window_and_every_choice_is_clickable(screen
                 continue
             if game.waiting_for_you():
                 screen.draw(game, (0, 0), None)
-                clickable = {t.action for t in screen.targets if t.action not in (None, "undo") and type(t.action).__name__ != "DrawTake"}
-                assert clickable == set(game.legal())
+                clickable = check_clickable(screen, game)
                 for target in screen.targets:
                     assert window.contains(target.rect), target
                 game.choose(rng.choice(game.legal()))
