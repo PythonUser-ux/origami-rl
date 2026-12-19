@@ -7,7 +7,7 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 import pygame
 import pytest
 
-from origami_rl.gui_flights import FLY_MS, MAX_FLIGHTS, Flights, Snapshot, compare
+from origami_rl.gui_flights import FLY_MS, MAX_FLIGHTS, PAUSE_MS, Flights, Snapshot, compare
 
 R = pygame.Rect
 DECK, PILE = R(20, 288, 106, 159), R(145, 288, 106, 159)
@@ -94,10 +94,23 @@ def test_flights_start_land_and_skip_big_jumps():
     flights.update("game", now, 100)
     assert len(flights.active) == 1 and tuple(now.hands[0][0][1]) in flights.hidden(150)
     assert flights.hidden(100 + FLY_MS) == set()                  # landed
+    assert flights.free_at() == 100 + FLY_MS + PAUSE_MS            # the next move waits
     flights.update("other game", table(), 200)                     # Undo / new game
     assert flights.active == []
     flights.update("other game", table(line=["Gatto"] * (MAX_FLIGHTS + 1)), 300)
     assert flights.active == []                                     # a big jump: no show
+
+
+def test_several_cards_fly_one_after_the_other():
+    """Take from the line, the line refills: two flights, the second after a pause."""
+    flights = Flights()
+    flights.update("g", table(line=["Gatto", "Cane"]), 0)
+    flights.update("g", table(line=["Gatto", "Volpe"], hand=["Cane"]), 100)
+    first, second = sorted(flights.active, key=lambda f: f.began)
+    assert first.began == 100 and second.began == 100 + FLY_MS + PAUSE_MS
+    # a move while they fly: it waits for them too
+    flights.update("g", table(line=["Gatto", "Volpe"], hand=["Cane"], pile=["Ape"]), 200)
+    assert max(f.began for f in flights.active) == second.began + FLY_MS + PAUSE_MS
 
 
 @pytest.fixture

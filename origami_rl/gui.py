@@ -441,8 +441,10 @@ def main() -> None:
                 tutorial.update(game)
             paused = (tutorial is not None and tutorial.blocking()) or deal is not None
             # Forced moves and the opponents' moves happen by themselves, one at a time.
+            # (and only once the cards of the last move have landed: gui_flights)
             if (not game.over and not game.waiting_for_you() and game.peek is None
-                    and now >= next_auto_move and not paused):
+                    and now >= next_auto_move and now >= screen.flights.free_at()
+                    and not paused):
                 mover = game.state.decider
                 game.legal_before = game.legal()
                 game.advance_one()

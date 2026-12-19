@@ -13,7 +13,9 @@ web/src/client/animate.ts):
      where each one came FROM (the card that left that place: same card name; or, for a
      card nobody could see go, the deck);
   3. a copy of each card flies from there to its new place (`Flights`), on a small arc,
-     in FLY_MS; its new place stays empty until it lands.
+     in FLY_MS; its new place stays empty until it lands. One card at a time: the next
+     leaves PAUSE_MS after the previous one landed, and the game makes its next move
+     only when they all landed (`free_at`), so each flight clearly belongs to one move.
 
 Face down: a card from the deck into an opponent's hand stays hidden (a card back).
 A card taken from the Draw Line by an opponent flies face up (everybody saw it), and
@@ -24,9 +26,10 @@ from dataclasses import dataclass, field
 
 import pygame
 
-FLY_MS = 450          # how long a card flies (the opponent's moves are 650 ms apart)
+FLY_MS = 500          # how long a card flies
+PAUSE_MS = 250        # between two flights, and before the next move after a flight
 MAX_FLIGHTS = 12      # more arrivals at once (a new deal, a big jump): no animation
-STAGGER_MS = 70       # several cards at once: each one leaves a little after the other
+MAX_QUEUE_MS = 2500   # flights waiting longer than this (many fast clicks): skip them
 
 
 @dataclass
@@ -131,13 +134,13 @@ def compare(before: Snapshot, now: Snapshot) -> list[tuple]:
     new_pile = now.discard[len(before.discard):] if len(now.discard) > len(before.discard) else []
     for card in new_pile:
         start, _ = source(card, hidden_ok=True)
-        moves.append((card, start, now.discard_rect, tuple(now.discard_rect)))
+        moves.append((card, start, now.discard_rect, tuple(now.discard_rect), 3))
     # 2. the Draw Line: new cards (refilled from the deck, or put back from a hand)
     line_cards = [c for c, _ in now.line]
     for i in _fresh([c for c, _ in before.line], line_cards):
         card, rect = now.line[i]
         start, _ = source(card, hidden_ok=False)
-        moves.append((card, start, rect, tuple(rect)))
+        moves.append((card, start, rect, tuple(rect), 4))
     # 3. hands you can see: new cards, from the line / pile / another hand / the deck
     for seat, cards in now.hands.items():
         if not cards or cards[0][0] is None:
@@ -146,18 +149,18 @@ def compare(before: Snapshot, now: Snapshot) -> list[tuple]:
                         [c for c, _ in cards]):
             card, rect = cards[i]
             start, _ = source(card, hidden_ok=True)
-            moves.append((card, start, rect, tuple(rect)))
+            moves.append((card, start, rect, tuple(rect), 0))
     # 4. playing: into the "being played" spot (from a hand, the line...), and from there
     #    (or straight from anywhere) into a collection; also moves between collections
     for card, rect in [now.in_play[i] for i in _fresh([c for c, _ in before.in_play],
                                                        [c for c, _ in now.in_play])]:
         start, _ = source(card, hidden_ok=True)
-        moves.append((card, start, rect, tuple(rect)))
+        moves.append((card, start, rect, tuple(rect), 1))
     for key, cards in now.collections.items():
         for i in _fresh([c for c, _ in before.collections.get(key, [])], [c for c, _ in cards]):
             card, rect = cards[i]
             start, _ = source(card, hidden_ok=True)
-            moves.append((card, start, rect, tuple(rect)))
+            moves.append((card, start, rect, tuple(rect), 2))
     # 5. hidden hands: one more card back each, face up if everybody saw where it was
     for seat, cards in now.hands.items():
         if not cards or cards[0][0] is not None:
@@ -171,10 +174,13 @@ def compare(before: Snapshot, now: Snapshot) -> list[tuple]:
                 for pool in (left_line, pile_taken, left_other, *left_hand.values()):
                     if _take(pool, card) is not None:
                         break
-                moves.append((card, start, rect, tuple(rect)))
+                moves.append((card, start, rect, tuple(rect), 0))
             else:
-                moves.append((None, before.deck, rect, tuple(rect)))
-    return moves
+                moves.append((None, before.deck, rect, tuple(rect), 0))
+    # in the order things happen: taken into a hand, played, put in a collection,
+    # discarded, and the Draw Line refilled last
+    moves.sort(key=lambda move: move[4])
+    return [move[:4] for move in moves]
 
 
 class Flights:
@@ -192,12 +198,22 @@ class Flights:
             return
         moves = compare(self.before, now)
         self.before = now
+        self.active = [f for f in self.active if ms - f.began < FLY_MS + PAUSE_MS]
         if len(moves) > MAX_FLIGHTS:
             return
-        for k, (card, start, end, hide) in enumerate(moves):
-            self.active.append(Flight(card, pygame.Rect(start), pygame.Rect(end),
-                                      ms + k * STAGGER_MS, hide))
-        self.active = [f for f in self.active if ms - f.began < FLY_MS]
+        # one after the other: each leaves when the one before landed, plus a pause
+        nxt = max(ms, self.free_at())
+        if moves and nxt - ms > MAX_QUEUE_MS:      # too far behind: drop the waiting ones
+            self.active = [f for f in self.active if f.began <= ms]
+            nxt = ms
+        for card, start, end, hide in moves:
+            self.active.append(Flight(card, pygame.Rect(start), pygame.Rect(end), nxt, hide))
+            nxt += FLY_MS + PAUSE_MS
+
+    def free_at(self) -> int:
+        """When the last card will have landed, plus a pause: the next move waits for it
+        (0: nothing flying)."""
+        return max((f.began + FLY_MS + PAUSE_MS for f in self.active), default=0)
 
     def hidden(self, ms: int) -> set:
         """The landing spots of the cards still flying (drawn empty until they land)."""
