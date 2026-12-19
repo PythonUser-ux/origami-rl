@@ -57,3 +57,19 @@ test(`replays ${games.length} of ${every.length} Python games move by move`, () 
     assert.deepEqual(winners(s), g.winners, `${where}: winners`);
   }
 });
+
+test("the cards that change the hand limit are named, the same as in Python", async () => {
+  const { handLimit, handLimitChanges } = await import("../src/engine/rules.ts");
+  const { cardNamed } = await import("../src/engine/cards.ts");
+  const s = newGame(0, "families:dinosaurs=1,legendary=1+chars:Ninja", 2);
+  const me = s.currentPlayer, other = (me + 1) % 2;
+  s.players[me].collections = [[cardNamed("Velociraptor"), cardNamed("Velociraptor")], [cardNamed("Brontosauro")]];
+  s.players[other].collections = [[cardNamed("Spettro")], []];
+  s.characters = [cardNamed("Ninja giallo")];
+  const changes = handLimitChanges(s, me);
+  const key = (x: unknown) => JSON.stringify(x);
+  assert.deepEqual(changes.map(key).sort(), [[me, "Velociraptor", 2], [me, "Brontosauro", 3],
+    [other, "Spettro", -1], [null, "Ninja giallo", -1]].map(key).sort());
+  assert.equal(8 + changes.reduce((a, [, , ch]) => a + ch, 0), handLimit(s, me));
+  assert.equal(handLimit(s, me), 11);
+});

@@ -14,12 +14,14 @@ from origami_rl.engine.objectives import OBJECTIVES
 from origami_rl.engine.rules import (
     Action, Discard, Give, Pay, Pick, Place, PlayCard, PlayDiscard, StartDraw, Take,
     TakeTopDiscard, UseSpecial, objectives_met, draw_budget, active, score, winners,
+    hand_limit, hand_limit_changes, HAND_SIZE_LIMIT,
 )
 from origami_rl.engine.state import (
     CHOOSE_PLAY, DISCARD_POOL, DRAW, MAIN, PAY, REPLACE_LINE, TAKE, TAKE_OR_PLAY,
     GameState,
 )
-from origami_rl.i18n import get_language, next_language, t
+from origami_rl.i18n import LANGUAGES, get_language, set_language, t
+from origami_rl.gui_flags import LANGUAGE_NAMES, draw_flag
 from origami_rl.play import describe_action, describe_decision
 from origami_rl.gui_controller import OPPONENT, UNDO, YOU, Controller, DrawTake, payment_ways
 from origami_rl.gui_flights import Flights, Snapshot
@@ -36,6 +38,8 @@ LOG_KEEP, LOG_SHOWN = 30, 9         # the moves list: the last 30, 9 in sight (w
 MAX_GAME_WIDTH = 2560               # the table grows to fill wide screens, up to this
 BIG = (106, 159)                    # Draw Line and discard pile
 HAND = (106, 159)                   # your hand
+HAND_GROW = 1.25                    # the hand card under the mouse grows this much
+HAND_SPREAD = 22                    # ...and the others slide this far away from it
 SMALL = (85, 127)                   # collections
 MINI = (68, 102)                    # opponents' collections with 3+ players
 BACK = (64, 95)                     # the opponent's hidden hand
@@ -211,6 +215,11 @@ class Screen:
         self.renaming: int | None = None       # the opponent seat whose name is being typed
         self.rename_text = ""
         self.flights = Flights()               # cards moving (drawn, discarded): gui_flights
+        self._hand_motion = {}                 # hand card index -> (shift x, growth): eased
+        self._hand_ms = 0                      # ...as of this time
+        self.language_open = False             # the language menu is open
+        self._language_hover = (0, 0)
+        self._language_rows = []               # (rect, language) of the open menu
         self._snap = Snapshot()                # where this frame's cards are (for flights)
         self._hidden: set = set()              # landing spots of cards still flying
 
@@ -271,6 +280,55 @@ class Screen:
     def text(self, text, pos, font=None, color=WHITE):
         self.surface.blit((font or self.font).render(text, True, color), pos)
 
+    def _hand(self, hand, step, hand_actions, hover_pos, ms) -> None:
+        """Your hand in a row. The card under the mouse grows (upwards) and the others
+        slide away from it, easing in and out over a few frames."""
+        base = [pygame.Rect((20 + i * step, HAND_Y), HAND) for i in range(len(hand))]
+        # Which card: the base places (not the moved ones), so the choice stays still
+        # while the cards move. The rightmost wins, as it is drawn over the others.
+        hovered = next((i for i in reversed(range(len(hand))) if base[i].collidepoint(hover_pos)
+                        and tuple(base[i]) not in self._hidden), None)
+        if hovered is None and hover_pos[1] < HAND_Y and self._hand_motion:
+            # (the grown card reaches above the row: still hovered while the mouse is on it)
+            was = max(self._hand_motion, key=lambda i: self._hand_motion[i][1])
+            if was < len(hand) and self._hand_motion[was][1] > 0.5:
+                grown = self._grown(base[was], self._hand_motion[was])
+                if grown.collidepoint(hover_pos):
+                    hovered = was
+        ease = 1 - 0.5 ** (max(0, ms - self._hand_ms) / 35)   # half the way every 35 ms
+        self._hand_ms = ms
+        motion = {}
+        left_room = min(HAND_SPREAD, base[0].x - 6) if base else 0   # (not off the window)
+        for i in range(len(hand)):
+            goal = (0.0, 0.0)
+            if hovered is not None and i != hovered:
+                goal = (-left_room if i < hovered else HAND_SPREAD, 0.0)
+            elif i == hovered:
+                goal = (0.0, 1.0)
+            shift, grow = self._hand_motion.get(i, (0.0, 0.0))
+            motion[i] = (shift + (goal[0] - shift) * ease, grow + (goal[1] - grow) * ease)
+        self._hand_motion = motion
+
+        self._snap.hands[YOU] = [(card, base[i]) for i, card in enumerate(hand)]
+        order = sorted(range(len(hand)), key=lambda i: motion[i][1] > 0.01)  # grown: last
+        for i in order:
+            card = hand[i]
+            action = next((a for a in hand_actions if a.card == card), None)
+            if tuple(base[i]) in self._hidden:     # still flying here: drawn as usual
+                self.draw_card(card, base[i].topleft, HAND, action, glow=action is not None)
+            else:
+                rect = self._grown(base[i], motion[i])
+                self.draw_card(card, rect.topleft, rect.size, action, glow=action is not None)
+
+    @staticmethod
+    def _grown(rect: pygame.Rect, motion) -> pygame.Rect:
+        """A hand card's place, slid by motion[0] and grown by motion[1] (0 to 1) of
+        HAND_GROW, keeping its bottom edge."""
+        shift, grow = motion
+        scale = 1 + (HAND_GROW - 1) * grow
+        w, h = round(rect.w * scale), round(rect.h * scale)
+        return pygame.Rect(round(rect.centerx + shift - w / 2), rect.bottom - h, w, h)
+
     def draw_card(self, card, pos, size, action=None, glow=False):
         rect = pygame.Rect(pos, size)
         if tuple(rect) in self._hidden:   # still flying here: the spot waits for it
@@ -298,7 +356,6 @@ class Screen:
                 size = SMALL
                 step = max(22, (room - SMALL[0]) // max(1, n - 1))
         start = right - (size[0] + (n - 1) * step)
-        self.text(t("characters_middle"), (start, MID_Y - 24), self.small, GLOW)
         y = MID_Y + (BIG[1] - size[1])     # level with the bottom of the Draw Line
         for i, card in enumerate(s.characters):
             rect = self.draw_card(card, (start + i * step, y), size)
@@ -392,19 +449,13 @@ class Screen:
         self._last_turns(game)
         for i, y in enumerate(MY_ROWS):
             self._collection(me.collections[i], y, legal, mine=True, which=i)
-        self.text(t("your_hand"), (20, HAND_Y - 24), self.small)
         # Big hands (hand modifiers allow 12+ cards) are squeezed to fit before the panel.
         step = min(114, (self.panel_x - 40 - HAND[0]) // max(1, len(me.hand) - 1))
         hand_actions = [a for a in legal if isinstance(a, (Pay, Discard, Give))
                         or (isinstance(a, PlayCard) and not from_line)]
         if kind in (DISCARD_POOL, REPLACE_LINE):
             hand_actions = []  # those Discard actions are about other cards
-        snap.hands[YOU] = []
-        for i, card in enumerate(me.hand):
-            action = next((a for a in hand_actions if a.card == card), None)
-            rect = self.draw_card(card, (20 + i * step, HAND_Y), HAND, action,
-                                  glow=action is not None)
-            snap.hands[YOU].append((card, rect))
+        self._hand(me.hand, step, hand_actions, hover_pos, ms)
 
         if legal and kind not in (MAIN, None):
             self._question(game, legal, kind, step, hover_pos)
@@ -418,6 +469,8 @@ class Screen:
 
         if game.peek is not None:
             self._look(game, hover_pos)
+        if self.language_open:                 # over everything else
+            self._language_menu()
         if message:
             self._banner(message)
 
@@ -629,8 +682,6 @@ class Screen:
 
     def _panel(self, game: Controller, legal, hover_pos):
         x, s = self.panel_x + 10, game.state
-        end = t("end_no") if s.turns_left is None else t("end_turns", n=s.turns_left)
-        self.text(t("status", n=s.deck_runouts, end=end), (x, 10), self.small)
 
         if game.over:
             self.text(t("game_over"), (x, 40), self.title, GLOW)
@@ -800,13 +851,36 @@ class Screen:
         return top - 28
 
     def language_button(self, hover_pos):
-        """A small 'EN | IT' button in the top-right corner: click it to switch language."""
-        rect = pygame.Rect(self.width - 100, 6, 90, 26)
-        pygame.draw.rect(self.surface, BUTTON_HOVER if rect.collidepoint(hover_pos) else BUTTON,
-                         rect, border_radius=6)
-        label = "EN | it" if get_language() == "en" else "en | IT"
-        self.text(label, (rect.x + 16, rect.y + 4), self.small, GLOW)
-        self.targets.append(Target(rect, None, None, on_click=next_language))
+        """The flag of the language in use, top right: a click opens the language menu."""
+        rect = pygame.Rect(self.width - 74, 6, 64, 28)
+        self._language_hover = hover_pos
+        lit = rect.collidepoint(hover_pos) or self.language_open
+        pygame.draw.rect(self.surface, BUTTON_HOVER if lit else BUTTON, rect, border_radius=6)
+        draw_flag(self.surface, get_language(), pygame.Rect(rect.x + 8, rect.y + 6, 27, 16))
+        x, y = rect.right - 18, rect.centery          # a small ▾
+        pygame.draw.polygon(self.surface, GLOW, [(x - 5, y - 2), (x + 5, y - 2), (x, y + 4)])
+        self.targets.append(Target(rect, None, None,
+                                   on_click=lambda: setattr(self, "language_open",
+                                                            not self.language_open)))
+
+    def _language_menu(self):
+        """The open language menu, under its button: a flag and a name per language."""
+        hover_pos = self._language_hover
+        self._language_rows = []
+        box = pygame.Rect(self.width - 160, 38, 150, 12 + 36 * len(LANGUAGES))
+        pygame.draw.rect(self.surface, SHADOW, box.move(3, 3), border_radius=8)
+        pygame.draw.rect(self.surface, (24, 40, 64), box, border_radius=8)
+        pygame.draw.rect(self.surface, GLOW, box, width=1, border_radius=8)
+        for i, language in enumerate(LANGUAGES):
+            row = pygame.Rect(box.x + 6, box.y + 6 + 36 * i, box.w - 12, 34)
+            if row.collidepoint(hover_pos) or language == get_language():
+                pygame.draw.rect(self.surface, BUTTON_HOVER if row.collidepoint(hover_pos)
+                                 else BUTTON, row, border_radius=6)
+            draw_flag(self.surface, language, pygame.Rect(row.x + 8, row.y + 8, 27, 18))
+            self.text(LANGUAGE_NAMES.get(language, language), (row.x + 46, row.y + 7),
+                      self.small, GLOW if language == get_language() else WHITE)
+            self._language_rows.append((row, language))
+            self.targets.append(Target(row, None, None, on_click=lambda: None))  # (no preview)
 
     def _banner(self, message):
         rect = pygame.Rect(0, 0, 760, 150)
@@ -822,6 +896,12 @@ class Screen:
     def clicked(self, pos) -> Action | None:
         """The action under the mouse, if any (topmost first). Buttons with an on_click
         (like the language button) are run here and return None."""
+        if self.language_open:     # the menu is open: a click picks a language, or closes it
+            self.language_open = False
+            for rect, language in self._language_rows:
+                if rect.collidepoint(pos):
+                    set_language(language)
+            return None
         for target in reversed(self.targets):
             if target.rect.collidepoint(pos):
                 if target.on_click is not None:
@@ -836,13 +916,33 @@ def cause_text(game: Controller) -> str:
     """" (because of Mario's Zebra)": which card, and whose, the question comes from."""
     top = game.state.pending[-1] if game.state.pending else None
     cause = (top.cause if top is not None and top.cause else None) or game.state.cause
-    # (the hand limit and the Objectives come at the end of a turn, not from a card)
-    if cause is None or game.state.pending[-1].kind in ("hand_limit", "objective"):
+    if top is not None and top.kind == "hand_limit":
+        return hand_limit_why(game, top.player)
+    # (the Objectives come at the end of a turn, not from a card)
+    if cause is None or game.state.pending[-1].kind == "objective":
         return ""
     seat, card = cause
     if seat == YOU:
         return " " + t("cause_yours", card=card)
     return " " + t("cause_other", card=card, name=game.name(seat))
+
+
+def hand_limit_why(game: Controller, seat: int) -> str:
+    """" (limit: 8 -1 Mario's Spettro = 7)": the cards that changed your hand limit."""
+    changes = hand_limit_changes(game.state, seat)
+    if not changes:
+        return ""
+    parts = []
+    for owner, card, change in changes:
+        d = f"+{change}" if change > 0 else f"-{-change}"
+        if owner is None:
+            parts.append(t("hl_middle", d=d, card=card))
+        elif owner == seat:
+            parts.append(t("hl_yours", d=d, card=card))
+        else:
+            parts.append(t("hl_other", d=d, card=card, name=game.name(owner)))
+    return " " + t("hand_limit_why", base=HAND_SIZE_LIMIT, changes=" ".join(parts),
+                   n=hand_limit(game.state, seat))
 
 
 def tutorial_zones(screen: Screen) -> dict:

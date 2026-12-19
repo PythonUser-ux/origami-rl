@@ -18,7 +18,7 @@ import { CHARACTER_NAMES, deckContents, FAMILY_KEYS, OBJECTIVES_SUFFIX, objectiv
 import {
   ActionTable, GreedyPlayer, Layer, NetworkPlayer, Observer, Player, RandomPlayer, readLayers, UNIVERSAL_VARIANT,
 } from "../engine/ai.ts";
-import { Action, applyAction, drawBudget, handLimit, legalActions, objectivesMet, paymentRange, score, startTracking, winners } from "../engine/rules.ts";
+import { Action, applyAction, drawBudget, handLimit, handLimitChanges, legalActions, objectivesMet, paymentRange, score, startTracking, winners } from "../engine/rules.ts";
 import { DISCARD_POOL, REPLACE_LINE, GameState, decider, gameOver, newGame, MIN_PLAYERS, MAX_PLAYERS } from "../engine/state.ts";
 import { PyRandom } from "../engine/random.ts";
 import { loadGame, saveGame, SavedGame } from "../engine/save.ts";
@@ -785,7 +785,7 @@ export function view(room: Room, person: Person | null, now: number, catalog: un
       players: s.players.map((p, i) => ({
         hand: i === me ? p.hand.map((c) => c.name) : null, handSize: p.hand.length,
         collections: p.collections.map((col) => col.map((c) => c.name)),
-        score: score(p, s), handLimit: handLimit(s, i), objective: p.objective,
+        score: score(p, s), handLimit: handLimit(s, i), handLimitBy: handLimitChanges(s, i), objective: p.objective,
       })),
       canUndo: me >= 0 && who === me && room.undo?.seat === me && room.undo.saves.length > 0,
       objectives: s.objectives,                          // Objectives expansion: still on the table

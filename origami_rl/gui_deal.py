@@ -78,11 +78,10 @@ class Deal:
         pygame.draw.rect(surface, (20, 20, 30), box, border_radius=14)
         pygame.draw.rect(surface, GOLD, box, width=3, border_radius=14)
         screen.text(t("deal_title"), (box.x + 28, box.y + 20), screen.title, GOLD)
-        screen.text(t("deal_rule", folds=STARTING_FOLDS), (box.x + 28, box.y + 54), screen.font)
 
         # One row per seat: name, folds so far, and its cards face up
         seats = game.state.num_players
-        top, bottom = box.y + 96, box.bottom - 90
+        top, bottom = box.y + 70, box.bottom - 90
         row_h = min(200, (bottom - top) // seats)
         card_h = row_h - 16
         card_w = card_h * 2 // 3

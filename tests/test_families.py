@@ -329,6 +329,21 @@ def test_hand_modifiers_change_the_hand_limit():
     assert hand_limit(game, i) == 8 + 6 - 1  # an opponent's Spettro: -1 for everybody
 
 
+def test_the_cards_that_change_the_hand_limit_are_named():
+    """The hand-limit question says which cards changed the limit: their sum is the
+    change, so 8 + the changes is always the limit itself."""
+    from origami_rl.engine.rules import hand_limit_changes
+    game, me, i = table([])
+    me.collections = [[c("Velociraptor"), c("Velociraptor")], [c("Brontosauro")]]
+    seat(game, i, 1).collections = [[c("Spettro")], []]
+    game.characters = [c("Ninja giallo")]
+    changes = hand_limit_changes(game, i)
+    assert sorted(changes, key=str) == sorted([(i, "Velociraptor", 2), (i, "Brontosauro", 3),
+                                               ((i + 1) % game.num_players, "Spettro", -1),
+                                               (None, "Ninja giallo", -1)], key=str)
+    assert 8 + sum(ch for _, _, ch in changes) == hand_limit(game, i) == 11
+
+
 def test_mesosauro_draws_three_plus_hand_modifiers():
     game, me, i = table([], cols=[[c("Mesosauro")], [c("Brontosauro")]])
     assert draw_budget(game, i) == 3 + 3

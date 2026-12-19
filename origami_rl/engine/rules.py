@@ -1265,6 +1265,30 @@ def hand_limit(state: GameState, who: int) -> int:
     return max(0, HAND_SIZE_LIMIT + own_hand_modifiers(player) - others_spettro + _ninja(state))
 
 
+def hand_limit_changes(state: GameState, who: int) -> list[tuple[int | None, str, int]]:
+    """The cards that move this player's hand limit away from 8, as (owner seat, card
+    name, change): e.g. [(1, "Spettro", -1), (None, "Ninja giallo", -1)]. The owner is
+    None for a Character in the middle. hand_limit() is 8 plus these changes."""
+    changes: dict[tuple[int | None, str], int] = {}
+    def add(seat, name, change):
+        changes[(seat, name)] = changes.get((seat, name), 0) + change
+    player = state.players[who]
+    raptors = sum(c.effect == "velociraptor" for col in player.collections for c in col)
+    gives = {"stegosauro": 1, "brontosauro": 3, "velociraptor": raptors, "spettro": -1}
+    for _, card in tops(player):
+        if card.effect in gives:
+            add(who, card.name, gives[card.effect])
+    for seat, other in enumerate(state.players):
+        if seat != who:
+            for _, card in tops(other):
+                if card.effect == "spettro":
+                    add(seat, card.name, -1)
+    for card in state.characters:
+        if card.effect in ("ninja_giallo", "ninja_rosso"):
+            add(None, card.name, -1 if card.effect == "ninja_giallo" else 1)
+    return [(seat, name, change) for (seat, name), change in changes.items() if change]
+
+
 def _ninja(state: GameState) -> int:
     """Ninja (Character): hand limit -1 (yellow) or +1 (red) for everyone."""
     return active(state, "ninja_rosso") - active(state, "ninja_giallo")

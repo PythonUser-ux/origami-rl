@@ -300,6 +300,40 @@ function cueSounds() {
 
 const clock = (at?: number) => at ? new Date(at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }) : "--:--";
 
+// --- The language menu: the flag of the language in use; a click opens the list -------------
+
+const FLAGS: Record<string, string> = {   // (drawn: emoji flags show as "GB", "IT" on Windows)
+  en: `<svg viewBox="0 0 60 30" aria-hidden="true"><path d="M0 0h60v30H0z" fill="#012169"/>`
+    + `<path d="M0 0l60 30M60 0L0 30" stroke="#fff" stroke-width="6"/>`
+    + `<path d="M0 0l60 30M60 0L0 30" stroke="#C8102E" stroke-width="2"/>`
+    + `<path d="M30 0v30M0 15h60" stroke="#fff" stroke-width="10"/>`
+    + `<path d="M30 0v30M0 15h60" stroke="#C8102E" stroke-width="6"/></svg>`,
+  it: `<svg viewBox="0 0 3 2" aria-hidden="true"><path d="M0 0h1v2H0z" fill="#009246"/>`
+    + `<path d="M1 0h1v2H1z" fill="#f4f5f0"/><path d="M2 0h1v2H2z" fill="#ce2b37"/></svg>`,
+};
+const LANGUAGE_NAMES: Record<string, string> = { en: "English", it: "Italiano" };
+
+function flag(code: string): HTMLElement {
+  const el = h("span", { class: "flag" });
+  el.innerHTML = FLAGS[code];   // (our own fixed pictures, above)
+  return el;
+}
+
+function languageMenu(): HTMLElement {
+  const menu = h("details", { class: "lang-menu" },
+    h("summary", { class: "ghost", "aria-label": LANGUAGE_NAMES[lang()] }, flag(lang()), h("span", { class: "caret" }, "▾")),
+    h("div", { class: "lang-list", role: "menu" }, ...Object.keys(FLAGS).map((code) =>
+      h("button", { type: "button", role: "menuitem", class: code === lang() ? "on" : "",
+        onclick: () => { setLang(code); render(true); } }, flag(code), LANGUAGE_NAMES[code])))) as HTMLDetailsElement;
+  // a click anywhere else closes it
+  const away = (e: Event) => { if (!menu.contains(e.target as Node)) menu.open = false; };
+  menu.addEventListener("toggle", () => {
+    if (menu.open) document.addEventListener("click", away);
+    else document.removeEventListener("click", away);
+  });
+  return menu;
+}
+
 /** The bar at the top. During a game (playing = true) it is half as tall and has no
  *  language button: the table needs the room. */
 function topBar(playing = false) {
@@ -307,8 +341,7 @@ function topBar(playing = false) {
     view?.you ? h("span", { class: "who-am-i" }, dot(view.you.color), view.you.name, view.you.admin ? " ★" : "") : null,
     h("button", { type: "button", class: "ghost", "aria-label": t("sound"), "aria-pressed": soundOn(),
       onclick: () => { toggleSound(); render(true); } }, soundOn() ? "🔊" : "🔇"),
-    playing ? null : h("button", { type: "button", class: "ghost", onclick: () => { setLang(lang() === "it" ? "en" : "it"); render(true); } },
-      lang() === "it" ? "EN" : "IT"),
+    playing ? null : languageMenu(),
     playing && window.innerWidth >= DESK_MIN_WIDTH ? h("button", { type: "button", class: "ghost", onclick: toggleLayout,
       title: t(wantsDesk() ? "layout_phone" : "layout_desk") }, wantsDesk() ? "📱" : "🖥") : null,
     view?.you ? h("button", { type: "button", class: "ghost", onclick: leave }, t("leave")) : null,
@@ -1013,7 +1046,7 @@ function showDeal(deal: Any, v: Any) {
     h("div", { class: "deal-who" }, dot(v.seats[i]?.color ?? "#888"), h("span", {}, v.seats[i]?.name ?? ""), counts[i]), rows[i]);
   const foot = h("div", { class: "deal-foot" });
   const box = h("div", { class: "overlay deal" }, h("div", { class: "sheet deal-sheet" },
-    h("h2", {}, t("deal_title")), h("p", { class: "muted" }, t("deal_rule", { folds: STARTING_FOLDS })),
+    h("h2", {}, t("deal_title")),
     ...deal.hands.map((_: Any, i: number) => seat(i)), foot));
   let k = 0;
   let timer = 0;
@@ -1302,11 +1335,26 @@ function describe(a: Any, g: Any = view.game): string {
 /** The question for a decision: the same words as the Python game (play.py). */
 /** " (because of Mario's Zebra)": which card, and whose, the question comes from. */
 function causeText(d: Any): string {
-  // (the hand limit and the Objectives come at the end of a turn, not from a card)
+  if (d?.kind === "hand_limit") return handLimitWhy(view.game?.players?.[view.me]);
+  // (the Objectives come at the end of a turn, not from a card)
   if (!d?.cause || ["main", "hand_limit", "objective"].includes(d.kind)) return "";
   const { seat, card } = d.cause;
   return " " + (seat === view.me ? t("cause_yours", { card })
     : t("cause_other", { card, name: view.seats[seat]?.name ?? "" }));
+}
+
+/** " (limit: 8 -1 Mario's Spettro = 7)": the cards that changed your hand limit. */
+function handLimitWhy(p: Any): string {
+  const changes: [number | null, string, number][] = p?.handLimitBy ?? [];
+  if (!changes.length) return "";
+  const parts = changes.map(([owner, card, change]) => {
+    const d = change > 0 ? `+${change}` : `-${-change}`;
+    if (owner === null) return t("hl_middle", { d, card });
+    if (owner === view.me) return t("hl_yours", { d, card });
+    return t("hl_other", { d, card, name: view.seats[owner]?.name ?? "" });
+  });
+  const base = 8;   // (the rule's hand limit, engine/rules.ts HAND_SIZE_LIMIT)
+  return " " + t("hand_limit_why", { base, changes: parts.join(" "), n: p.handLimit });
 }
 
 function question(d: Any, g: Any): string {

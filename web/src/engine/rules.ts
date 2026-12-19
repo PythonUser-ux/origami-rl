@@ -1010,6 +1010,37 @@ export function handLimit(s: GameState, who: number): number {
   return Math.max(0, HAND_SIZE_LIMIT + ownHandModifiers(p) - othersSpettro + ninja(s));
 }
 
+/** The cards that move this player's hand limit away from 8, as [owner seat (null: a
+ *  Character in the middle), card name, change]. handLimit() is 8 plus these changes. */
+export function handLimitChanges(s: GameState, who: number): [number | null, string, number][] {
+  const changes = new Map<string, [number | null, string, number]>();
+  const add = (seat: number | null, name: string, change: number) => {
+    const key = `${seat}|${name}`;
+    const was = changes.get(key);
+    changes.set(key, [seat, name, (was ? was[2] : 0) + change]);
+  };
+  const p = s.players[who];
+  let raptors = 0;
+  for (const col of p.collections) for (const c of col) if (c.effect === "velociraptor") raptors++;
+  const gives: Record<string, number> = { stegosauro: 1, brontosauro: 3, velociraptor: raptors, spettro: -1 };
+  for (const col of p.collections) {
+    const top = col[col.length - 1];
+    if (top && top.effect in gives) add(who, top.name, gives[top.effect]);
+  }
+  s.players.forEach((q, seat) => {
+    if (seat === who) return;
+    for (const col of q.collections) {
+      const top = col[col.length - 1];
+      if (top?.effect === "spettro") add(seat, top.name, -1);
+    }
+  });
+  for (const c of s.characters) {
+    if (c.effect === "ninja_giallo") add(null, c.name, -1);
+    if (c.effect === "ninja_rosso") add(null, c.name, 1);
+  }
+  return [...changes.values()].filter(([, , change]) => change !== 0);
+}
+
 function ninja(s: GameState): number {
   return n(active(s, "ninja_rosso")) - n(active(s, "ninja_giallo"));
 }
