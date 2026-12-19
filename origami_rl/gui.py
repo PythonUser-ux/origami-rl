@@ -23,8 +23,8 @@ from pathlib import Path
 
 import pygame
 
-from origami_rl.engine.rules import StartDraw, Take, TakeTopDiscard, winners
-from origami_rl.engine.state import MAIN
+from origami_rl.engine.rules import Pass, StartDraw, Take, TakeTopDiscard, winners
+from origami_rl.engine.state import MAIN, REPLACE_LINE
 from origami_rl.i18n import get_language, next_language, set_language, t
 from origami_rl.gui_lab import LabScreen, set_lab_width
 from origami_rl.gui_online import OnlineScreen
@@ -476,6 +476,9 @@ def main() -> None:
                 elif isinstance(action, DrawTake) and game.waiting_for_you():
                     game.legal_before = game.legal()
                     game.choose(StartDraw())
+                    if (game.waiting_for_you() and game.state.pending[-1].kind == REPLACE_LINE
+                            and Pass() in game.legal()):
+                        game.choose(Pass())     # Nobile giallo: no card replaced
                     take = Take(action.card) if action.card is not None else TakeTopDiscard()
                     if game.waiting_for_you() and take in game.legal():
                         game.choose(take)

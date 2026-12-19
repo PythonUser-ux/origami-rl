@@ -10,7 +10,7 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 import pygame
 import pytest
 
-from origami_rl.engine.rules import PlayCard, StartDraw, Take
+from origami_rl.engine.rules import Discard, Pass, PlayCard, StartDraw, Take
 from origami_rl.env.actions import ActionTable
 from origami_rl.gui_controller import YOU, DrawTake
 from origami_rl.gui_setup import Settings
@@ -362,3 +362,18 @@ def test_your_own_replayed_moves_take_the_cards_out_of_your_hand():
     assert [c.name for c in game.state.players[0].hand] == ["Granchio", "Calamaro"]
     game._apply_frame(frame(3, ["Pesciolino", "Squalo"], ["Delfino"], [2, 2, 4]))
     assert len(game.state.players[0].hand) == 2      # nothing moved: nothing changes
+
+
+def test_a_one_click_draw_with_nobile_giallo_keeps_the_line_then_takes():
+    net = FakeNet()
+    game = OnlineGame(net, game_view(legal=[StartDraw(), PlayCard(card("Granchio"))]))
+    game.choose(DrawTake(card("Pesciolino")))
+    assert net.sent[-1][0] == "act"
+    after = game_view(legal=[Pass(), Discard(card("Pesciolino"))], decision="replace_line")
+    game.absorb(after)
+    game.receive("act", after, None)                 # "replace a card first?": no
+    assert net.sent[-1] == ("act", {"action": TABLE.encode(Pass()), "since": game.seen})
+    drawing = game_view(legal=[Take(card("Pesciolino")), Pass()], decision="draw")
+    game.absorb(drawing)
+    game.receive("act", drawing, None)               # then the card clicked
+    assert net.sent[-1] == ("act", {"action": TABLE.encode(Take(card("Pesciolino"))), "since": game.seen})

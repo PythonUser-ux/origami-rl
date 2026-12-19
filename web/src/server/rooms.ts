@@ -18,7 +18,7 @@ import { CHARACTER_NAMES, deckContents, FAMILY_KEYS, OBJECTIVES_SUFFIX, objectiv
 import {
   ActionTable, GreedyPlayer, Layer, NetworkPlayer, Observer, Player, RandomPlayer, readLayers, UNIVERSAL_VARIANT,
 } from "../engine/ai.ts";
-import { Action, active, applyAction, drawBudget, handLimit, legalActions, objectivesMet, paymentRange, score, startTracking, winners } from "../engine/rules.ts";
+import { Action, applyAction, drawBudget, handLimit, legalActions, objectivesMet, paymentRange, score, startTracking, winners } from "../engine/rules.ts";
 import { DISCARD_POOL, GameState, decider, gameOver, newGame, MIN_PLAYERS, MAX_PLAYERS } from "../engine/state.ts";
 import { PyRandom } from "../engine/random.ts";
 import { loadGame, saveGame, SavedGame } from "../engine/save.ts";
@@ -779,10 +779,9 @@ export function view(room: Room, person: Person | null, now: number, catalog: un
         cause: causeOf(top, s) } : null,
       legal: mine ? legalActions(s).map((a) => ({ n: table.encode(a), a })) : [],
       // On your turn a Draw Line card worth up to this many folds can be drawn in one click
-      // (Draw, then take it), as in the game window. 0: not now (not Nobile giallo's turn either,
-      // whose Draw first asks which card of the line to replace).
-      quickDraw: mine && top?.kind === "main" && !(active(s, "nobile_giallo") && s.drawLine.length)
-        ? drawBudget(s, who) : 0,
+      // (Draw, then take it), as in the game window. 0: not now. (With Nobile giallo too: the
+      // click skips its "replace a card first", which the deck's Draw still offers.)
+      quickDraw: mine && top?.kind === "main" ? drawBudget(s, who) : 0,
       deal: openingDeal(room),
       peek: me >= 0 ? room.peeks[me] ?? null : null,
       winners: gameOver(s) ? winners(s) : null,

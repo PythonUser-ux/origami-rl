@@ -330,9 +330,9 @@ class Screen:
             self.targets.append(Target(deck, None, draw))
         self.text(t("discard_pile", n=len(s.discard)), (145, MID_Y - 24), self.small)
         # On your turn a Draw Line card can be clicked straight away: Draw, then take it
-        # (not with Nobile giallo, whose Draw first asks which card to replace)
-        quick_draw = (draw_budget(s, YOU) if StartDraw() in legal and not (
-            active(s, "nobile_giallo") and s.draw_line) else 0)
+        # (with Nobile giallo too: clicking a card means keeping the line as it is; the
+        # deck's Draw still offers to replace a card first)
+        quick_draw = draw_budget(s, YOU) if StartDraw() in legal else 0
         if s.discard:  # Geisha giallo / Mercante rosso make the top discard usable
             action = next((a for a in legal if isinstance(a, (PlayDiscard, TakeTopDiscard))),
                           None)

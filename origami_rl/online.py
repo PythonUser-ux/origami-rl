@@ -373,6 +373,12 @@ class OnlineGame:
         if tag == "act" and self.then_take is not None:   # DrawTake: now take the card
             take, self.then_take = self.then_take, None   # (if the newest view offers it)
             g = self.view.get("game") or {}
+            if (g.get("decider") == self.me and (g.get("decision") or {}).get("kind") == "replace_line"
+                    and self.table.encode(Pass()) in {x["n"] for x in g.get("legal", [])}):
+                self.then_take = take               # Nobile giallo: no card replaced, then take
+                self.sending = True
+                self.net.send("act", action=self.table.encode(Pass()), since=self.seen)
+                return
             if g.get("decider") == self.me and self.table.encode(take) in {
                     x["n"] for x in g.get("legal", [])}:
                 self.sending = True

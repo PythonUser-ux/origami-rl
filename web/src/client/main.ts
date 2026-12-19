@@ -249,6 +249,10 @@ function choose(n: number, confirmed = false) {
  *  If the server then offers no such Take (an effect changed the line), you stay in the draw. */
 async function quickDraw(startN: number, name: string) {
   await choose(startN);
+  if (view?.game?.decision?.kind === "replace_line") {      // Nobile giallo: no card replaced
+    const pass = view.game.legal?.find((x: Any) => x.a.t === "Pass");
+    if (pass) await choose(pass.n);
+  }
   const take = view?.game?.legal?.find((x: Any) => x.a.t === "Take" && x.a.card?.name === name);
   if (take) await choose(take.n);
 }
