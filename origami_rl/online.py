@@ -207,6 +207,8 @@ class OnlineGame:
         self.sending = False               # a move sent, its answer not back yet
         self.then_take = None              # after a Draw sent: the card to take (DrawTake)
         self.seen = view["log"][-1]["n"] if view["log"] else -1   # (opened now: no replay)
+        self.admin = bool((view.get("you") or {}).get("admin"))
+        self._end_armed = False            # End the game pressed once: press again to end
         self._apply_view(view)
 
     # --- seats -------------------------------------------------------------------------
@@ -289,6 +291,37 @@ class OnlineGame:
         self.peek = None
         self.net.send("close_look", since=self.seen)
 
+    # --- an admin's powers during the game (as on the web page) -----------------------------
+
+    def admin_buttons(self) -> list:
+        """[(label, function)]: the computer plays for someone who left; end the game
+        (asks "Sure?" first); after the end, everybody back to the room."""
+        if not self.admin:
+            return []
+        if self.over:
+            return [(t("online_back_to_room_button"), lambda: self.net.send("lobby"))]
+        out = [(t("online_bot_for", name=seat["name"]), lambda i=i: self._computer_plays(i))
+               for i, seat in enumerate(self.seats)
+               if seat["kind"] == "human" and not seat.get("online", True) and i != self.me]
+        out.append((t("online_end_sure") if self._end_armed else t("online_end_game"),
+                    self._end_game))
+        return out
+
+    def _computer_plays(self, server_seat: int) -> None:
+        self.net.send("bot", seat=server_seat, since=self.seen)
+
+    def _end_game(self) -> None:
+        if self._end_armed:
+            self.net.send("lobby")
+        self._end_armed = not self._end_armed
+
+    def rename(self, seat: int, name: str) -> None:
+        """A name given on the table: a computer player's is changed for everybody (as on
+        the web page); a person's only here."""
+        info = self.seats[self.server_seat(seat)]
+        if info["kind"] != "human" and name:
+            self.net.send("rename", seat=self.server_seat(seat), name=name, since=self.seen)
+
     def advance_one(self) -> bool:
         """The next thing to show: another player's move, then the newest view. Also
         your payment when only one is possible (as in a local game)."""
@@ -337,6 +370,7 @@ class OnlineGame:
             self.seen = max(self.seen, view["log"][-1]["n"])
         self.view = view
         self.seats = view["seats"]
+        self.admin = bool((view.get("you") or {}).get("admin"))
         self.applied = False
         if not self.frames:                # nothing to replay: straight onto the table
             self._apply_view(view)

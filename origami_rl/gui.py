@@ -272,11 +272,13 @@ def main() -> None:
         if not result or result[0] != "save":
             return
         _, seat, name = result
+        if getattr(game, "online", False):
+            game.rename(seat, name)     # a computer player: renamed for everybody
         if name:
             game.custom_names[seat] = name
         else:
             game.custom_names.pop(seat, None)
-        if tutorial is None:
+        if tutorial is None and not getattr(game, "online", False):
             names = settings.seat_names()
             names[seat - 1] = name
             settings.names = names
@@ -297,6 +299,7 @@ def main() -> None:
         """An online game started (or you came back to yours): show it on the table."""
         nonlocal game, mode, end_sound_played, tutorial, deal
         game, tutorial, deal = online_game, None, None
+        setup.online_done = None          # (choosing the room's game: over, it started)
         screen.log_scroll = 0
         mode = "game"
         end_sound_played = False
@@ -309,6 +312,16 @@ def main() -> None:
     def open_online():
         online.enter()
         set_mode("online")
+
+    def edit_online_game():
+        """The room's admin chooses the game on the start screen; Done: back to the room."""
+        def done():
+            setup.online_done = None
+            set_mode("online")
+        setup.online_done = done
+        set_mode("setup")
+
+    online.edit_game = edit_online_game
 
     setup.open_online = open_online
     if restored:
@@ -393,7 +406,9 @@ def main() -> None:
                 continue
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
-                    if mode == "online" or (mode == "game" and getattr(game, "online", False)):
+                    if mode == "setup" and setup.online_done is not None:
+                        setup.online_done()   # choosing the room's game: back to the room
+                    elif mode == "online" or (mode == "game" and getattr(game, "online", False)):
                         online.leave()   # (an online game keeps your seat: join to go on)
                     elif mode in ("game", "lab"):  # Esc in a game or the Lab: start screen
                         mode = "setup"

@@ -214,7 +214,7 @@ def test_the_admin_switch_needs_the_pattern(tmp_path):
             time.sleep(0.01)
 
     draw([0, 1, 2, 4])                               # wrong: the switch stays off
-    assert screen.admin_pattern == "" and screen.error
+    assert screen.admin_pattern == "" and screen.error == "" and screen.pad is None
     draw([0, 1, 2, 5])
     assert screen.admin_pattern == "0125" and sent[-1] == {"op": "check_admin", "token": "",
                                                            "pattern": "0125"}
@@ -228,3 +228,40 @@ def test_the_admin_switch_needs_the_pattern(tmp_path):
     assert sent[-1]["admin"] is True and sent[-1]["pattern"] == "0125"
     screen.toggle_admin()                            # off at once
     assert screen.admin_pattern == ""
+
+
+def test_an_admin_runs_the_game_from_the_table():
+    view = game_view(me=1)
+    view["seats"][0]["online"] = False               # Bob went away
+    net = FakeNet()
+    game = OnlineGame(net, view)
+    labels = [label for label, _ in game.admin_buttons()]
+    assert len(labels) == 2 and "Bob" in labels[0]   # the computer plays for Bob; end
+    game.admin_buttons()[0][1]()
+    assert net.sent[-1] == ("bot", {"seat": 0, "since": -1})
+    game.admin_buttons()[-1][1]()                    # End: first "Sure?"
+    assert net.sent[-1][0] == "bot" and game._end_armed
+    game.admin_buttons()[-1][1]()                    # ...then it ends
+    assert net.sent[-1] == ("lobby", {})
+    game.rename(1, "Robo")                           # the table's seat 1: Greedy (server 2)
+    assert net.sent[-1] == ("rename", {"seat": 2, "name": "Robo", "since": -1})
+    game.rename(2, "Bobby")                          # a person: only here
+    assert net.sent[-1][0] == "rename" and net.sent[-1][1]["name"] == "Robo"
+    view["you"]["admin"] = False
+    assert OnlineGame(FakeNet(), view).admin_buttons() == []   # players: no such buttons
+
+
+def test_the_start_screen_chooses_the_room_s_game():
+    pygame.init()
+    pygame.display.set_mode((1440, 900))
+    from origami_rl.gui_setup import SetupScreen
+    from origami_rl.i18n import t
+    setup = SetupScreen(pygame.Surface((1440, 900)), Settings(), lambda: None)
+    done = []
+    setup.online_done = lambda: done.append(1)
+    setup.open_online = setup.start_tutorial = lambda: None
+    setup.draw((0, 0))
+    [button] = [b for b in setup.buttons if b.rect.topleft == (620, 790)]
+    button.on_click()
+    assert done == [1]
+    assert not any(b.rect.topleft == (1100, 790) for b in setup.buttons)   # no Tutorial

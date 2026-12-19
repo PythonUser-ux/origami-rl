@@ -672,6 +672,14 @@ class Screen:
             self.text("< " + t("undo"), (x + 10, y + 9), self.small)
             self.targets.append(Target(rect, None, UNDO))
             y += 40
+        # An online game's admin: the computer plays for someone gone, end the game
+        for label, on_click in getattr(game, "admin_buttons", list)():
+            rect = pygame.Rect(x, y + 4, min(300, self.width - x - 20), 30)
+            pygame.draw.rect(self.surface, BUTTON_HOVER if rect.collidepoint(hover_pos) else BUTTON,
+                             rect, border_radius=6)
+            self.text(self.fit_text(label, rect.width - 16), (x + 10, y + 9), self.small)
+            self.targets.append(Target(rect, None, None, on_click=on_click))
+            y += 36
 
         # Objectives expansion: the list sits just above the log
         objectives_y = self._objectives(game, x, log_y)

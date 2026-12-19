@@ -26,7 +26,7 @@ from origami_rl.online import (COLORS, MIN_DOTS, POLL_MS, SERVER, Connection, On
 
 PROFILE_FILE = Path(".online_profile.json")   # your nickname, colour and room pass
 MAX_NAME = 20
-GAME_TAGS = ("act", "undo", "look", "close_look")
+GAME_TAGS = ("act", "undo", "look", "close_look", "bot", "rename")
 RED = (230, 90, 80)
 
 
@@ -54,6 +54,7 @@ class OnlineScreen:
         self.game: OnlineGame | None = None
         self.error = ""
         self.on_action = None            # the window's sounds, for the game
+        self.edit_game = None            # function: the start screen, to choose the game
         self._next_poll = 0
         self._starting = False           # Start pressed: the settings are on their way
         self.admin_pattern = ""          # the Admin switch: the right pattern, "" = off
@@ -165,10 +166,9 @@ class OnlineScreen:
         if self._checker is not None:     # the pattern's answer: the switch goes on, or not
             for code, reply, error in self._checker.replies():
                 self._checker = None
+                self.error = ""           # (a wrong pattern: no message, the switch stays off)
                 if reply and reply.get("admin"):
-                    self.admin_pattern, self.error = code, ""
-                else:
-                    self.error = error_text(error or "wrong_pattern")
+                    self.admin_pattern = code
         if self.net is None:
             return
         for tag, reply, error in self.net.replies():
@@ -248,8 +248,6 @@ class OnlineScreen:
     def _draw_join(self, hover_pos) -> None:
         img = self.heading.render(t("online_title"), True, WHITE)
         self.surface.blit(img, img.get_rect(center=(720, 150)))
-        img = self.font.render(t("online_intro"), True, GREY)
-        self.surface.blit(img, img.get_rect(center=(720, 200)))
         self.text(t("online_nickname"), (470, 270))
         box = pygame.Rect(470, 300, 500, 46)
         pygame.draw.rect(self.surface, (20, 30, 45), box, border_radius=8)
@@ -274,8 +272,6 @@ class OnlineScreen:
             self.buttons.append(Button(rect, lambda c=color: setattr(self, "color", c)))
         self.button(t("online_join"), (620, 550, 200, 54), self.join, hover_pos)
         self.button(t("online_back"), (140, 790, 200, 50), self.leave, hover_pos)
-        server = self.server.split("//")[-1].split("/")[0]
-        self.text(t("online_server", server=server), (470, 630), self.small, GREY)
         if self.pad is not None:
             self._draw_pad(hover_pos)
 
@@ -324,13 +320,22 @@ class OnlineScreen:
             s = self.settings
             online = len([p for p in v["people"] if p["online"]])
             try:
-                bots = len(room_config(s, online)["bots"])
+                bots = room_config(s, online)["bots"]
                 self.text(self.fit(t("online_plan", deck=s.deck()), 640), (x, 200))
-                self.text(t("online_plan_players", people=online, bots=bots, total=online + bots),
-                          (x, 236))
+                self.text(t("online_plan_players", people=online, bots=len(bots),
+                            total=online + len(bots)), (x, 236))
+                # AIs the site does not have (not exported): Start would be refused
+                site = {ai["id"] for ai in v.get("catalog") or []}
+                missing = [b["ai"] for b in bots if b["kind"] == "ai" and b["ai"] not in site]
+                if missing and v.get("catalog") is not None:
+                    self.text(self.fit(t("online_ai_missing", n=len(missing)), 640), (x, 272),
+                              self.small, RED)
             except ValueError as problem:
                 self.text(self.fit(str(problem), 640), (x, 200), self.font, RED)
-            self.button(t("online_start"), (x, 300, 260, 54), self.start_game, hover_pos)
+            self.button(t("online_start"), (x, 310, 260, 54), self.start_game, hover_pos)
+            if self.edit_game is not None:
+                self.button(t("online_choose_game"), (x + 280, 310, 260, 54), self.edit_game,
+                            hover_pos)
         else:
             self.text(t("online_waiting_admin"), (x, 200), self.font, GLOW)
         self.button(t("online_leave"), (140, 790, 240, 50), self.leave, hover_pos)

@@ -295,6 +295,9 @@ class SetupScreen:
         self.open_lab = None        # function: called by the Lab button (set by the window)
         self.start_tutorial = None  # function: the Tutorial button (set by the window)
         self.open_online = None     # function: the Multiplayer button (set by the window)
+        # An online room's admin choosing its game here: a Done button (back to the room)
+        # takes the place of Start, Lab, Tutorial and Multiplayer
+        self.online_done = None
         self.refresh = None         # function: called by the Refresh button (set by the window)
         self.window_switch = None   # (function, is_fullscreen function): the window button
         # The Lab uses this screen too, for ITS conditions: then only the deck, the players
@@ -591,13 +594,17 @@ class SetupScreen:
         summary = t("setup_summary", cards=s.deck_size(), players=s.players)
         img = self.font.render(summary, True, WHITE)
         self.surface.blit(img, img.get_rect(center=(720, 760)))
-        self.button(t("setup_start"), (620, 790, 200, 50), self._press_start, hover_pos)
-        if self.open_lab is not None:
+        if self.online_done is not None:
+            self.button(t("online_done"), (620, 790, 200, 50), self.online_done, hover_pos,
+                        selected=True)
+        else:
+            self.button(t("setup_start"), (620, 790, 200, 50), self._press_start, hover_pos)
+        if self.open_lab is not None and self.online_done is None:
             self.button("", (860, 790, 60, 50), self.open_lab, hover_pos)   # the Lab: a potion
             draw_potion_icon(self.surface, (890, 815))
-        if self.start_tutorial is not None:
+        if self.start_tutorial is not None and self.online_done is None:
             self.button(t("setup_tutorial"), (1100, 790, 200, 50), self.start_tutorial, hover_pos)
-        if self.open_online is not None:     # play in the website's room (gui_online.py)
+        if self.open_online is not None and self.online_done is None:     # play in the website's room (gui_online.py)
             self.button(t("setup_online"), (935, 790, 150, 50), self.open_online, hover_pos)
         if self.images is not None:
             self.button(t("setup_show_cards"), (380, 790, 200, 50), self.open_cards, hover_pos)

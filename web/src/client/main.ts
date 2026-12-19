@@ -430,9 +430,8 @@ function adminSwitch() {
       const res = await fetch(`${API}/public/origami/${ROOM}`, { method: "POST",
         headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "check_admin", pattern: code }) });
       const data = await res.json();
-      if (data.admin) { adminPattern = code; box.checked = true; }
-      else toast(t("error_wrong_pattern"));
-    } catch { toast(t("error_wrong_pattern")); }
+      if (data.admin) { adminPattern = code; box.checked = true; }   // (wrong: no message, stays off)
+    } catch { /* the switch stays off */ }
   });
   return h("label", { class: "admin-switch" }, box, h("span", { class: "slider" }), t("admin_switch"));
 }
