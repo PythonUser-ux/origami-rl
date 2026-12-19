@@ -22,6 +22,7 @@ from origami_rl.engine.state import (
 from origami_rl.i18n import get_language, next_language, t
 from origami_rl.play import describe_action, describe_decision
 from origami_rl.gui_controller import OPPONENT, UNDO, YOU, Controller, DrawTake, payment_ways
+from origami_rl.gui_flights import Flights, Snapshot
 
 CARD_DIR = Path("assets/cards")
 OBJECTIVE_DIR = Path("assets/objectives")   # photos of the Objective cards: <key>.jpg
@@ -209,6 +210,9 @@ class Screen:
         self._objective_pictures: dict = {}    # (key, width) -> picture (None: no file)
         self.renaming: int | None = None       # the opponent seat whose name is being typed
         self.rename_text = ""
+        self.flights = Flights()               # cards moving (drawn, discarded): gui_flights
+        self._snap = Snapshot()                # where this frame's cards are (for flights)
+        self._hidden: set = set()              # landing spots of cards still flying
 
     def scroll_objectives(self, steps: int) -> None:
         """The mouse wheel over the Objectives: +1 = one row further down."""
@@ -269,6 +273,9 @@ class Screen:
 
     def draw_card(self, card, pos, size, action=None, glow=False):
         rect = pygame.Rect(pos, size)
+        if tuple(rect) in self._hidden:   # still flying here: the spot waits for it
+            self.targets.append(Target(rect, card, action if glow else None))
+            return rect
         pygame.draw.rect(self.surface, SHADOW, rect.move(3, 3), border_radius=6)
         self.images.blit_card(self.surface, card, rect, self.copies.get(card.name))
         if glow:
@@ -294,13 +301,18 @@ class Screen:
         self.text(t("characters_middle"), (start, MID_Y - 24), self.small, GLOW)
         y = MID_Y + (BIG[1] - size[1])     # level with the bottom of the Draw Line
         for i, card in enumerate(s.characters):
-            self.draw_card(card, (start + i * step, y), size)
+            rect = self.draw_card(card, (start + i * step, y), size)
+            self._snap.other.append((card, rect))
         return start
 
     def draw(self, game: Controller, hover_pos, message: str | None):
         self.targets = []
         self.copies = game.copies  # how many of each card this game's deck has
         s = game.state
+        ms = pygame.time.get_ticks()
+        self._hidden = self.flights.hidden(ms)
+        self._snap = snap = Snapshot(deck=pygame.Rect((20, MID_Y), BIG), discard=list(s.discard),
+                                     discard_rect=pygame.Rect((145, MID_Y), BIG))
         legal = game.legal() if game.waiting_for_you() else []
         self.surface.fill(FELT)
         pygame.draw.rect(self.surface, FELT_DARK, (self.panel_x - 10, 0, self.width - self.panel_x + 10, HEIGHT))
@@ -343,10 +355,12 @@ class Screen:
                 action = PlayCard(card) if from_line else Take(card)
             usable = kind in (DRAW, TAKE, TAKE_OR_PLAY, REPLACE_LINE) or from_line
             if quick_draw and card.folds <= quick_draw:   # your turn: draw it in one click
-                self.draw_card(card, (start + i * step, MID_Y), BIG, DrawTake(card), glow=True)
-                continue
-            self.draw_card(card, (start + i * step, MID_Y), BIG, action,
-                           glow=usable and action in legal)
+                rect = self.draw_card(card, (start + i * step, MID_Y), BIG, DrawTake(card),
+                                      glow=True)
+            else:
+                rect = self.draw_card(card, (start + i * step, MID_Y), BIG, action,
+                                      glow=usable and action in legal)
+            snap.line.append((card, rect))
         x = start + (max(4, len(s.draw_line)) - 1) * step + BIG[0] + 24   # right of the line
         # The Characters: on this row, at its right end, a gap after what is in the middle
         middle = ((BIG[0] + 20 if s.in_play is not None else 0)
@@ -354,7 +368,7 @@ class Screen:
         chars_x = self._characters(s, x + middle + 30, self.panel_x - 20)
         if s.in_play is not None:
             self.text(t("being_played"), (x, MID_Y - 24), self.small)
-            self.draw_card(s.in_play, (x, MID_Y), BIG)
+            snap.other.append((s.in_play, self.draw_card(s.in_play, (x, MID_Y), BIG)))
             x += BIG[0] + 20
         if s.pool:  # cards set aside by an effect (Volpe: only its player sees them)
             self.text(t("set_aside"), (x, MID_Y - 24), self.small)
@@ -368,7 +382,8 @@ class Screen:
                     continue
                 action = next((a for a in legal if isinstance(a, (Take, Discard))
                                and a.card == card), None)
-                self.draw_card(card, pos, BIG, action, glow=action is not None)
+                snap.other.append((card, self.draw_card(card, pos, BIG, action,
+                                                        glow=action is not None)))
 
         # You: collections and hand
         self.text(t("you_title", score=score(me, s)), (20, MY_ROWS[0] + 44), self.title)
@@ -382,14 +397,22 @@ class Screen:
                         or (isinstance(a, PlayCard) and not from_line)]
         if kind in (DISCARD_POOL, REPLACE_LINE):
             hand_actions = []  # those Discard actions are about other cards
+        snap.hands[YOU] = []
         for i, card in enumerate(me.hand):
             action = next((a for a in hand_actions if a.card == card), None)
-            self.draw_card(card, (20 + i * step, HAND_Y), HAND, action, glow=action is not None)
+            rect = self.draw_card(card, (20 + i * step, HAND_Y), HAND, action,
+                                  glow=action is not None)
+            snap.hands[YOU].append((card, rect))
 
         if legal and kind not in (MAIN, None):
             self._question(game, legal, kind, step, hover_pos)
 
         self._panel(game, legal, hover_pos)
+
+        # Cards moving: what arrived since the last frame flies in (on top of the table)
+        self.flights.update((id(game), id(game.state)), snap, ms)
+        if game.peek is None:
+            self.flights.draw(self.surface, self.images, ms)
 
         if game.peek is not None:
             self._look(game, hover_pos)
@@ -552,8 +575,12 @@ class Screen:
                 self._cards_icon(20 + self.title.size(title)[0] + 6, 10, 22)   # "3 [cards]"
                 self._renamable(game, OPPONENT, pygame.Rect(20, 6, *self.title.size(title)))
             step = min(26, 280 // max(1, len(opp.hand)))
+            self._snap.hands[OPPONENT] = []
             for i in range(len(opp.hand)):
-                self.images.blit_back(self.surface, ((20 + i * step, 44), BACK))
+                rect = pygame.Rect((20 + i * step, 44), BACK)
+                if tuple(rect) not in self._hidden:   # (a card still flying in: not yet)
+                    self.images.blit_back(self.surface, rect)
+                self._snap.hands[OPPONENT].append((None, rect))
             for i, y in enumerate(OPP_ROWS):
                 self._collection(opp.collections[i], y, legal, mine=False, which=i, seat=1)
             return
@@ -572,6 +599,8 @@ class Screen:
                 self.text(text, (x0, 6), self.small)
                 self._cards_icon(x0 + self.small.size(text)[0] + 4, 7, 16)
                 self._renamable(game, seat, pygame.Rect(x0, 4, *self.small.size(text)))
+            # (their hand is not drawn, only counted: cards fly to just under the name)
+            self._snap.hands[seat] = [(None, pygame.Rect(x0 + 40, 10, *MINI))] * len(opp.hand)
             for i, y in enumerate((28, 146)):
                 self._collection(opp.collections[i], y, legal, mine=False, which=i,
                                  x0=x0, size=MINI, overlap=18, seat=seat)
@@ -586,7 +615,9 @@ class Screen:
             action = Pick(seat, which, i)
             if action not in legal:
                 action = UseSpecial(which) if (mine and is_top) else None
-            self.draw_card(card, (x, y), size, action, glow=action in legal if action else False)
+            rect = self.draw_card(card, (x, y), size, action,
+                                  glow=action in legal if action else False)
+            self._snap.other.append((card, rect))
             x += overlap if not is_top else size[0] + 10
         if mine and Place(which) in legal:  # an empty glowing slot to drop the new card
             rect = pygame.Rect((x if cards else x0, y), size)

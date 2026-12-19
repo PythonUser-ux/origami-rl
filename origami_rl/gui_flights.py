@@ -1,0 +1,207 @@
+"""Moving cards on the game table: drawing and discarding are animated.
+
+The table is drawn again from scratch every frame (gui_table.Screen.draw), straight from
+the game state. So nothing moves by itself: a card taken from the Draw Line would just
+vanish there and appear in a hand. To show the movement (as the web version does, see
+web/src/client/animate.ts):
+
+  1. every frame the Screen notes WHERE the cards it drew are: a `Snapshot`
+     (the deck, the discard pile, the Draw Line, each player's hand, other cards);
+  2. `compare(before, now)` finds the cards that ARRIVED in a hand, the Draw Line or the
+     discard pile since the previous frame, and where each one came FROM (the card that
+     left that place: same card name; or, for a card nobody could see go, the deck);
+  3. a copy of each card flies from there to its new place (`Flights`), on a small arc,
+     in FLY_MS; its new place stays empty until it lands.
+
+Face down: a card from the deck into an opponent's hand stays hidden (a card back).
+A card taken from the Draw Line by an opponent flies face up (everybody saw it), and
+becomes a back when it lands.
+"""
+
+from dataclasses import dataclass, field
+
+import pygame
+
+FLY_MS = 450          # how long a card flies (the opponent's moves are 650 ms apart)
+MAX_FLIGHTS = 12      # more arrivals at once (a new deal, a big jump): no animation
+STAGGER_MS = 70       # several cards at once: each one leaves a little after the other
+
+
+@dataclass
+class Snapshot:
+    """Where the cards were drawn in one frame (canvas pixels)."""
+
+    deck: pygame.Rect | None = None
+    discard: list = field(default_factory=list)   # the pile's cards (bottom .. top)
+    discard_rect: pygame.Rect | None = None       # where its top card is
+    line: list = field(default_factory=list)      # [(card, rect)] the Draw Line
+    hands: dict = field(default_factory=dict)     # seat -> [(card or None, rect)]
+    other: list = field(default_factory=list)     # [(card, rect)] in play, set aside...
+
+
+@dataclass
+class Flight:
+    card: object            # the card shown flying (None: a card back)
+    start: pygame.Rect
+    end: pygame.Rect
+    began: int              # milliseconds (pygame.time.get_ticks())
+    hide: tuple | None      # the landing spot to keep empty until it lands
+
+
+def _fresh(before: list, now: list) -> list[int]:
+    """Positions in `now` holding cards that were not in `before`, counting copies
+    (two Gatto before, three now: one is new)."""
+    left: dict = {}
+    for card in before:
+        left[card] = left.get(card, 0) + 1
+    out = []
+    for i, card in enumerate(now):
+        if left.get(card, 0) > 0:
+            left[card] -= 1
+        else:
+            out.append(i)
+    return out
+
+
+def _gone(before: list, now: list) -> list:
+    """The (card, rect) of `before` whose card is no longer in `now` (counting copies)."""
+    left: dict = {}
+    for card, _ in now:
+        left[card] = left.get(card, 0) + 1
+    out = []
+    for card, rect in before:
+        if left.get(card, 0) > 0:
+            left[card] -= 1
+        else:
+            out.append((card, rect))
+    return out
+
+
+def _take(pool: list, card) -> pygame.Rect | None:
+    """Remove `card` from a list of (card, rect) and return its rect (None: not there)."""
+    for i, (c, rect) in enumerate(pool):
+        if c == card:
+            del pool[i]
+            return rect
+    return None
+
+
+def compare(before: Snapshot, now: Snapshot) -> list[tuple]:
+    """The moves between two frames: [(card shown flying or None, from rect, to rect,
+    landing spot)], for the cards that arrived in a hand, the Draw Line or the pile."""
+    if before is None or before.deck is None or now.deck is None:
+        return []
+    # Where cards LEFT (with the rect they had): each can feed one arrival
+    left_line = _gone(before.line, now.line)
+    left_other = _gone(before.other, now.other)
+    left_hand = {seat: _gone([(c, r) for c, r in before.hands.get(seat, []) if c is not None],
+                             [(c, r) for c, r in now.hands.get(seat, []) if c is not None])
+                 for seat in before.hands}
+    hidden_out = {seat: len(before.hands.get(seat, [])) - len(now.hands.get(seat, []))
+                  for seat in before.hands
+                  if any(c is None for c, _ in before.hands.get(seat, []))}
+    backs = {seat: [r for c, r in before.hands.get(seat, []) if c is None] for seat in hidden_out}
+    pile_taken = []     # cards taken back off the discard pile (Geisha, Mercante...)
+    if len(now.discard) < len(before.discard) and before.discard_rect is not None:
+        pile_taken = [(c, before.discard_rect)
+                      for c in before.discard[len(now.discard):]]
+
+    def source(card, hidden_ok: bool):
+        """Where `card` came from: the place it left, else a hidden hand, else the deck."""
+        for pool in (left_line, pile_taken, left_other, *left_hand.values()):
+            rect = _take(pool, card)
+            if rect is not None:
+                return rect, True
+        if hidden_ok:
+            for seat, n in hidden_out.items():
+                if n > 0 and backs[seat]:
+                    hidden_out[seat] -= 1
+                    return backs[seat][-1], True
+        return before.deck, False
+
+    moves = []
+    # 1. the discard pile: each new card, from wherever it was
+    new_pile = now.discard[len(before.discard):] if len(now.discard) > len(before.discard) else []
+    for card in new_pile:
+        start, _ = source(card, hidden_ok=True)
+        moves.append((card, start, now.discard_rect, tuple(now.discard_rect)))
+    # 2. the Draw Line: new cards (refilled from the deck, or put back from a hand)
+    line_cards = [c for c, _ in now.line]
+    for i in _fresh([c for c, _ in before.line], line_cards):
+        card, rect = now.line[i]
+        start, _ = source(card, hidden_ok=False)
+        moves.append((card, start, rect, tuple(rect)))
+    # 3. hands you can see: new cards, from the line / pile / another hand / the deck
+    for seat, cards in now.hands.items():
+        if not cards or cards[0][0] is None:
+            continue
+        for i in _fresh([c for c, _ in before.hands.get(seat, []) if c is not None],
+                        [c for c, _ in cards]):
+            card, rect = cards[i]
+            start, _ = source(card, hidden_ok=True)
+            moves.append((card, start, rect, tuple(rect)))
+    # 4. hidden hands: one more card back each, face up if everybody saw where it was
+    for seat, cards in now.hands.items():
+        if not cards or cards[0][0] is not None:
+            continue
+        extra = len(cards) - len(before.hands.get(seat, []))
+        seen = left_line + pile_taken + left_other + [x for p in left_hand.values() for x in p]
+        for k in range(max(0, extra)):
+            rect = cards[len(cards) - extra + k][1]
+            if seen:
+                card, start = seen.pop(0)
+                for pool in (left_line, pile_taken, left_other, *left_hand.values()):
+                    if _take(pool, card) is not None:
+                        break
+                moves.append((card, start, rect, tuple(rect)))
+            else:
+                moves.append((None, before.deck, rect, tuple(rect)))
+    return moves
+
+
+class Flights:
+    """The cards flying now. The Screen calls update() once per frame with what it drew,
+    asks hidden() which landing spots to leave empty, and draw() at the end."""
+
+    def __init__(self):
+        self.before: Snapshot | None = None
+        self.key = None          # (the game, its state): another one = no animation
+        self.active: list[Flight] = []
+
+    def update(self, key, now: Snapshot, ms: int) -> None:
+        if key != self.key:      # a new game, Undo, a restored game: just look
+            self.key, self.before, self.active = key, now, []
+            return
+        moves = compare(self.before, now)
+        self.before = now
+        if len(moves) > MAX_FLIGHTS:
+            return
+        for k, (card, start, end, hide) in enumerate(moves):
+            self.active.append(Flight(card, pygame.Rect(start), pygame.Rect(end),
+                                      ms + k * STAGGER_MS, hide))
+        self.active = [f for f in self.active if ms - f.began < FLY_MS]
+
+    def hidden(self, ms: int) -> set:
+        """The landing spots of the cards still flying (drawn empty until they land)."""
+        return {f.hide for f in self.active if f.hide is not None and ms - f.began < FLY_MS}
+
+    def draw(self, surface, images, ms: int) -> None:
+        """The flying cards, on top of everything (through `images`, so they stay sharp
+        when the canvas is stretched to the window)."""
+        for f in self.active:
+            p = (ms - f.began) / FLY_MS
+            if p < 0 or p >= 1:
+                continue
+            ease = 1 - (1 - p) ** 3                       # fast start, gentle landing
+            x = f.start.x + (f.end.x - f.start.x) * ease
+            y = f.start.y + (f.end.y - f.start.y) * ease
+            distance = ((f.end.x - f.start.x) ** 2 + (f.end.y - f.start.y) ** 2) ** 0.5
+            y -= min(60, distance / 4) * 4 * ease * (1 - ease)   # a small arc, up then down
+            w = f.start.w + (f.end.w - f.start.w) * ease
+            h = f.start.h + (f.end.h - f.start.h) * ease
+            rect = pygame.Rect(round(x), round(y), round(w), round(h))
+            pygame.draw.rect(surface, (10, 40, 25), rect.move(4, 6), border_radius=6)
+            if f.card is None:
+                images.blit_back(surface, rect)
+            else:
+                images.blit_card(surface, f.card, rect)
