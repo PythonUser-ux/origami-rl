@@ -57,10 +57,32 @@ def test_the_opponent_s_cards_fly_face_down_unless_everybody_saw_them():
     assert card == "Drago" and start == table(opp=3).hands[1][2][1] and end == PILE
 
 
-def test_moves_elsewhere_are_not_animated():
-    """Only drawing and discarding: a card played into a collection does not fly."""
-    collection = [("Cane", R(330, 456, 85, 127))]
-    assert compare(table(hand=["Ape", "Cane"]), table(hand=["Ape"], other=collection)) == []
+def test_playing_flies_to_the_middle_then_into_a_collection():
+    middle, spot = R(700, 288, 106, 159), R(330, 456, 85, 127)
+    # hand -> "being played"
+    before = table(hand=["Ape", "Cane"])
+    now = table(hand=["Ape"])
+    now.in_play = [("Cane", middle)]
+    [(card, start, end, _)] = compare(before, now)
+    assert card == "Cane" and start == before.hands[0][1][1] and end == middle
+    # "being played" -> your collection
+    later = table(hand=["Ape"])
+    later.collections = {(0, 0): [("Cane", spot)]}
+    [(card, start, end, _)] = compare(now, later)
+    assert card == "Cane" and start == middle and end == spot
+    # an opponent plays from their hidden hand straight into a collection: face up
+    theirs = table(opp=2)
+    theirs.collections = {(1, 1): [("Drago", R(330, 150, 85, 127))]}
+    [(card, start, end, _)] = compare(table(opp=3), theirs)
+    assert card == "Drago" and start == table(opp=3).hands[1][2][1]
+
+
+def test_cards_staying_in_a_collection_do_not_fly():
+    """A card leaving a collection (Piranha) shifts the others: they are not 'new'."""
+    a, b = table(), table()
+    a.collections = {(0, 0): [("Ape", R(330, 456, 85, 127)), ("Cane", R(360, 456, 85, 127))]}
+    b.collections = {(0, 0): [("Cane", R(330, 456, 85, 127))]}
+    assert compare(a, b) == []
     assert compare(None, table()) == []      # the first frame: nothing to compare
 
 

@@ -1,4 +1,4 @@
-"""Moving cards on the game table: drawing and discarding are animated.
+"""Moving cards on the game table: drawing, discarding and playing are animated.
 
 The table is drawn again from scratch every frame (gui_table.Screen.draw), straight from
 the game state. So nothing moves by itself: a card taken from the Draw Line would just
@@ -6,10 +6,12 @@ vanish there and appear in a hand. To show the movement (as the web version does
 web/src/client/animate.ts):
 
   1. every frame the Screen notes WHERE the cards it drew are: a `Snapshot`
-     (the deck, the discard pile, the Draw Line, each player's hand, other cards);
-  2. `compare(before, now)` finds the cards that ARRIVED in a hand, the Draw Line or the
-     discard pile since the previous frame, and where each one came FROM (the card that
-     left that place: same card name; or, for a card nobody could see go, the deck);
+     (the deck, the discard pile, the Draw Line, each player's hand, the card being
+     played, every collection, other cards);
+  2. `compare(before, now)` finds the cards that ARRIVED in a hand, the Draw Line, the
+     discard pile, the "being played" spot or a collection since the previous frame, and
+     where each one came FROM (the card that left that place: same card name; or, for a
+     card nobody could see go, the deck);
   3. a copy of each card flies from there to its new place (`Flights`), on a small arc,
      in FLY_MS; its new place stays empty until it lands.
 
@@ -36,7 +38,9 @@ class Snapshot:
     discard_rect: pygame.Rect | None = None       # where its top card is
     line: list = field(default_factory=list)      # [(card, rect)] the Draw Line
     hands: dict = field(default_factory=dict)     # seat -> [(card or None, rect)]
-    other: list = field(default_factory=list)     # [(card, rect)] in play, set aside...
+    in_play: list = field(default_factory=list)   # [(card, rect)] the card being played
+    collections: dict = field(default_factory=dict)   # (seat, 0 or 1) -> [(card, rect)]
+    other: list = field(default_factory=list)     # [(card, rect)] set aside, Characters
 
 
 @dataclass
@@ -94,6 +98,9 @@ def compare(before: Snapshot, now: Snapshot) -> list[tuple]:
     # Where cards LEFT (with the rect they had): each can feed one arrival
     left_line = _gone(before.line, now.line)
     left_other = _gone(before.other, now.other)
+    left_other += _gone(before.in_play, now.in_play)
+    for key, cards in before.collections.items():   # (cards taken out of a collection)
+        left_other += _gone(cards, now.collections.get(key, []))
     left_hand = {seat: _gone([(c, r) for c, r in before.hands.get(seat, []) if c is not None],
                              [(c, r) for c, r in now.hands.get(seat, []) if c is not None])
                  for seat in before.hands}
@@ -140,7 +147,18 @@ def compare(before: Snapshot, now: Snapshot) -> list[tuple]:
             card, rect = cards[i]
             start, _ = source(card, hidden_ok=True)
             moves.append((card, start, rect, tuple(rect)))
-    # 4. hidden hands: one more card back each, face up if everybody saw where it was
+    # 4. playing: into the "being played" spot (from a hand, the line...), and from there
+    #    (or straight from anywhere) into a collection; also moves between collections
+    for card, rect in [now.in_play[i] for i in _fresh([c for c, _ in before.in_play],
+                                                       [c for c, _ in now.in_play])]:
+        start, _ = source(card, hidden_ok=True)
+        moves.append((card, start, rect, tuple(rect)))
+    for key, cards in now.collections.items():
+        for i in _fresh([c for c, _ in before.collections.get(key, [])], [c for c, _ in cards]):
+            card, rect = cards[i]
+            start, _ = source(card, hidden_ok=True)
+            moves.append((card, start, rect, tuple(rect)))
+    # 5. hidden hands: one more card back each, face up if everybody saw where it was
     for seat, cards in now.hands.items():
         if not cards or cards[0][0] is not None:
             continue

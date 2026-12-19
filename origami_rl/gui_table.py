@@ -368,7 +368,7 @@ class Screen:
         chars_x = self._characters(s, x + middle + 30, self.panel_x - 20)
         if s.in_play is not None:
             self.text(t("being_played"), (x, MID_Y - 24), self.small)
-            snap.other.append((s.in_play, self.draw_card(s.in_play, (x, MID_Y), BIG)))
+            snap.in_play.append((s.in_play, self.draw_card(s.in_play, (x, MID_Y), BIG)))
             x += BIG[0] + 20
         if s.pool:  # cards set aside by an effect (Volpe: only its player sees them)
             self.text(t("set_aside"), (x, MID_Y - 24), self.small)
@@ -617,7 +617,7 @@ class Screen:
                 action = UseSpecial(which) if (mine and is_top) else None
             rect = self.draw_card(card, (x, y), size, action,
                                   glow=action in legal if action else False)
-            self._snap.other.append((card, rect))
+            self._snap.collections.setdefault((seat, which), []).append((card, rect))
             x += overlap if not is_top else size[0] + 10
         if mine and Place(which) in legal:  # an empty glowing slot to drop the new card
             rect = pygame.Rect((x if cards else x0, y), size)
