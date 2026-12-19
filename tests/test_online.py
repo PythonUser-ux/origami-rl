@@ -376,3 +376,21 @@ def test_a_one_click_draw_is_one_request_draw_and_take():
     assert net.sent == [("act", {"action": TABLE.encode(StartDraw()), "since": game.seen,
                                  "take": "Pesciolino"})]
     assert game.sending and game.then_take is None
+
+
+def test_cards_set_aside_face_down_show_the_back_of_the_deck():
+    """A card you cannot see ("?" from the server) is drawn face down like the deck, not as
+    a Carta di riso; a real Carta di riso set aside face up still shows as itself."""
+    import pygame
+    from origami_rl.gui_table import Screen
+    view = game_view(me=1)
+    view["game"]["pool"] = ["?", "?", "Carta di riso"]
+    game = OnlineGame(FakeNet(), view)
+    assert [c.name for c in game.state.pool] == ["?", "?", "Carta di riso"]
+    pygame.init()
+    pygame.display.set_mode((1440, 900))
+    screen = Screen(pygame.Surface((1440, 900)))
+    screen.draw(game, (0, 0), None)
+    on_table = [t.card.name for t in screen.targets if t.card is not None]
+    assert "?" not in on_table                       # (face down: no picture, no preview)
+    assert "Carta di riso" in on_table

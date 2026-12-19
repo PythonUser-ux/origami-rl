@@ -19,6 +19,7 @@ import pygame
 from origami_rl.engine.cards import CHARACTER_NAMES, FAMILIES as FAMILY_CARDS, custom_deck_name
 from origami_rl.engine.state import MAX_PLAYERS, MIN_PLAYERS
 from origami_rl.i18n import LANGUAGES, get_language, set_language, t
+from origami_rl.gui_text import TextField
 
 
 def _chars_of(variant: str) -> tuple:
@@ -280,6 +281,10 @@ def draw_potion_icon(surface, center) -> None:
 class SetupScreen:
     """Draws the start screen and reacts to clicks. start() is called by Start."""
 
+    # what is typed in the name box (gui_text.TextField), by its old name
+    new_name = property(lambda self: self.name_field.text,
+                    lambda self, value: self.name_field.set(value))
+
     def __init__(self, surface: pygame.Surface, settings: Settings, start, images=None):
         self.surface = surface
         self.images = images        # the game's card pictures (for the "Single cards" page)
@@ -310,7 +315,7 @@ class SetupScreen:
         self.pick_filter = AiFilter()  # ...keeping only the AIs that fit these filters
         self.viewer = None          # the "Show cards" (or "Sounds") page, while it is open
         self.naming: int | None = None  # the opponent seat whose name is being typed
-        self.new_name = ""
+        self.name_field = TextField(max_len=MAX_OPPONENT_NAME)   # ...and what is typed
         self.sounds = None          # set by gui.main: the game's sounds, for the "Sounds" page
         self._models = (None, 0.0, [])  # cache: (conditions, when read, matching AIs)
         self.objectives_menu = False    # the "which Objectives" drop-down is open
@@ -885,18 +890,15 @@ class SetupScreen:
         """True if a key was used by the page that is open (the "Show cards" page), or
         typed into an opponent's name."""
         if self.naming is not None:
-            if event.type == pygame.TEXTINPUT:
-                self.new_name = (self.new_name + event.text)[:MAX_OPPONENT_NAME]
-                return True
-            if event.type != pygame.KEYDOWN:
-                return False
-            if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_TAB):
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_TAB:
                 self._save_opponent_name()
-            elif event.key == pygame.K_ESCAPE:
+                return True
+            used = self.name_field.handle(event)
+            if used == "enter":
+                self._save_opponent_name()
+            elif used == "escape":
                 self.naming = None                # cancel: the old name stays
-            elif event.key == pygame.K_BACKSPACE:
-                self.new_name = self.new_name[:-1]
-            return True
+            return bool(used) or event.type == pygame.KEYDOWN
         return self.viewer is not None and self.viewer.key(event)
 
     def _name_box(self, seat: int, rect, hover_pos) -> None:
@@ -908,7 +910,9 @@ class SetupScreen:
             pygame.draw.rect(self.surface, fill, rect, border_radius=6)
         if typing:
             pygame.draw.rect(self.surface, (255, 214, 0), rect, width=2, border_radius=6)
-            shown, color = self.new_name + "|", WHITE
+            self.name_field.draw(self.surface, self.font, rect, colour=WHITE, pad=8)
+            self.buttons.append(Button(rect, lambda: None))
+            return
         else:
             # no name typed: the AI's own name, in gray (the game uses it)
             kind = self.settings.seat_opponents()[seat]

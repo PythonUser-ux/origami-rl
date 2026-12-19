@@ -22,6 +22,7 @@ import pygame
 from origami_rl.gui_setup import (BACKGROUND, BUTTON, BUTTON_HOVER, BUTTON_ON, GLOW, GREY, WHITE,
                                   Button)
 from origami_rl.i18n import t
+from origami_rl.gui_text import TextField
 from origami_rl.online import (COLORS, HUMAN, MIN_DOTS, POLL_MS, SERVER, Connection, OnlineGame,
                                add_dot, error_text, room_config, seated_people)
 
@@ -66,7 +67,7 @@ class OnlineScreen:
         self.on_action = None            # the window's sounds, for the game
         self.edit_game = None            # function: the start screen, to choose the game
         self._known: set = set()         # people seen in the room (each one, once, gets a seat)
-        self.chat_text = ""              # the chat message being written
+        self.chat_field = TextField(max_len=CHAT_MAX)   # the chat message being written
         self.chat_focus = False          # ...the chat box has the keyboard
         self._next_poll = 0
         self._starting = False           # Start pressed: the settings are on their way
@@ -75,7 +76,7 @@ class OnlineScreen:
         self._pressing = False           # ...the mouse button is down on it
         self._checker: Connection | None = None   # asking the server "is it the pattern?"
         profile = self._load_profile()
-        self.name = profile.get("name", "")
+        self.name_field = TextField(profile.get("name", ""), max_len=MAX_NAME)
         self.color = profile.get("color") if profile.get("color") in COLORS else COLORS[5]
         self._token = profile.get("token", "")
 
@@ -311,8 +312,7 @@ class OnlineScreen:
         box = pygame.Rect(470, 300, 500, 46)
         pygame.draw.rect(self.surface, (20, 30, 45), box, border_radius=8)
         pygame.draw.rect(self.surface, GLOW, box, width=2, border_radius=8)
-        caret = "|" if pygame.time.get_ticks() // 500 % 2 == 0 else ""
-        self.text(self.name + caret, (box.x + 14, box.y + 11))
+        self.name_field.draw(self.surface, self.font, box, focused=self.pad is None, pad=14)
         # the Admin switch, under the nickname
         switch = pygame.Rect(470, 366, 56, 30)
         on = bool(self.admin_pattern)
@@ -427,12 +427,10 @@ class OnlineScreen:
         pygame.draw.rect(self.surface, (20, 30, 45), box, border_radius=8)
         if self.chat_focus:
             pygame.draw.rect(self.surface, GLOW, box, width=2, border_radius=8)
-        shown = self.chat_text or (t("online_chat_muted") if muted else t("online_chat_hint"))
-        caret = "|" if self.chat_focus and pygame.time.get_ticks() // 500 % 2 == 0 else ""
-        while shown and self.small.size(shown + caret)[0] > box.w - 20:
-            shown = shown[1:]                  # (long: the end stays in sight)
-        self.text(shown + caret, (box.x + 10, box.y + 10), self.small,
-                  WHITE if self.chat_text else GREY)
+        self.chat_field.draw(self.surface, self.small, box,
+                             hint=t("online_chat_muted") if muted else t("online_chat_hint"),
+                             focused=self.chat_focus and not muted, colour=WHITE,
+                             hint_colour=GREY)
         if not muted:
             self.buttons.append(Button(box, lambda: setattr(self, "chat_focus", True)))
             self.button(t("online_send"), (box.right + 10, box.y, 100, 38), self.send_chat,
@@ -442,7 +440,7 @@ class OnlineScreen:
         text = self.chat_text.strip()
         if text and self.net is not None:
             self.net.send("say", text=text)
-            self.chat_text = ""
+            self.chat_field.set("")
 
     def _draw_deck(self, x: int, y: int) -> int:
         """The game to be started, as pictures: each family's symbol (x2, x3: its copies),
@@ -541,28 +539,24 @@ class OnlineScreen:
         """Typing the nickname on the join page (Enter: join), or a chat message in the
         room (Enter: send). True if the key was used (then it is no shortcut: M, L...)."""
         if self.page == "room" and self.chat_focus:
-            if event.type == pygame.TEXTINPUT:
-                self.chat_text = (self.chat_text + event.text)[:CHAT_MAX]
-                return True
-            if event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_BACKSPACE:
-                    self.chat_text = self.chat_text[:-1]
-                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-                    self.send_chat()
-                elif event.key == pygame.K_ESCAPE:
-                    self.chat_focus = False
-                return True
-            return False
+            used = self.chat_field.handle(event)
+            if used == "enter":
+                self.send_chat()
+            elif used == "escape":
+                self.chat_focus = False
+            return bool(used) or event.type == pygame.KEYDOWN
         if self.page != "join" or self.pad is not None:
             return False
-        if event.type == pygame.TEXTINPUT:
-            self.name = (self.name + event.text)[:MAX_NAME]
+        used = self.name_field.handle(event)
+        if used == "enter":
+            self.join()
             return True
-        if event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_BACKSPACE:
-                self.name = self.name[:-1]
-                return True
-            if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-                self.join()
-                return True
-        return False
+        if used == "escape":
+            return False             # (Esc: back to the start screen)
+        return bool(used)
+
+    # (the texts of the two boxes, by their old names)
+    chat_text = property(lambda self: self.chat_field.text,
+                         lambda self, value: self.chat_field.set(value))
+    name = property(lambda self: self.name_field.text,
+                    lambda self, value: self.name_field.set(value))

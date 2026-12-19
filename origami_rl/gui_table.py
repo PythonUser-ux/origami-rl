@@ -21,6 +21,7 @@ from origami_rl.engine.state import (
     GameState,
 )
 from origami_rl.i18n import LANGUAGES, get_language, set_language, t
+from origami_rl.gui_text import TextField
 from origami_rl.gui_flags import LANGUAGE_NAMES, draw_flag
 from origami_rl.play import describe_action, describe_decision
 from origami_rl.gui_controller import OPPONENT, UNDO, YOU, Controller, DrawTake, payment_ways
@@ -197,6 +198,10 @@ class Images:
 class Screen:
     """Draws the table and remembers what can be clicked."""
 
+    # what is typed in the name box (gui_text.TextField), by its old name
+    rename_text = property(lambda self: self.rename_field.text,
+                    lambda self, value: self.rename_field.set(value))
+
     def __init__(self, surface: pygame.Surface):
         self.surface = surface
         self.images = Images()
@@ -215,7 +220,7 @@ class Screen:
         self._objective_spots: list = []       # (rect, key) of each Objective card shown
         self._objective_pictures: dict = {}    # (key, width) -> picture (None: no file)
         self.renaming: int | None = None       # the opponent seat whose name is being typed
-        self.rename_text = ""
+        self.rename_field = TextField(max_len=20)   # ...and what is typed
         self.flights = Flights()               # cards moving (drawn, discarded): gui_flights
         self._hand_motion = {}                 # hand card index -> (shift x, growth): eased
         self._hand_ms = 0                      # ...as of this time
@@ -335,6 +340,10 @@ class Screen:
 
     def draw_card(self, card, pos, size, action=None, glow=False):
         rect = pygame.Rect(pos, size)
+        if card is not None and card.name == "?":     # a card you cannot see: its back
+            self.images.blit_back(self.surface, rect)
+            self.targets.append(Target(rect, None, action if glow else None))
+            return rect
         if tuple(rect) in self._hidden:   # still flying here: the spot waits for it
             self.targets.append(Target(rect, card, action if glow else None))
             return rect
@@ -586,24 +595,17 @@ class Screen:
         self.images.cover(box)
         pygame.draw.rect(self.surface, (250, 250, 245), box, border_radius=6)
         pygame.draw.rect(self.surface, GLOW, box, width=2, border_radius=6)
-        shown = self.rename_text or t("rename_placeholder")
-        img = font.render(shown, True, (25, 25, 25) if self.rename_text else (140, 140, 140))
-        self.surface.blit(img, (box.x + 8, box.y + 4))
-        if self.rename_text and pygame.time.get_ticks() // 500 % 2 == 0:
-            cx = box.x + 9 + img.get_width()
-            pygame.draw.line(self.surface, (25, 25, 25), (cx, box.y + 5), (cx, box.bottom - 5), 2)
+        self.rename_field.draw(self.surface, font, box, hint=t("rename_placeholder"),
+                               colour=(25, 25, 25), hint_colour=(140, 140, 140), pad=8,
+                               hint_while_typing=True)
 
     def rename_key(self, event):
         """A key while renaming. Returns None (still typing), ("save", seat, name) or
         ("cancel",). Every key is used here, so N, M, L... do not act while typing."""
-        if event.type == pygame.TEXTINPUT:
-            self.rename_text = (self.rename_text + event.text)[:20]
-            return None
-        if event.key == pygame.K_BACKSPACE:
-            self.rename_text = self.rename_text[:-1]
-        elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+        used = self.rename_field.handle(event)
+        if used == "enter":
             return self.finish_rename()
-        elif event.key == pygame.K_ESCAPE:
+        if used == "escape":
             self.renaming = None
             return ("cancel",)
         return None

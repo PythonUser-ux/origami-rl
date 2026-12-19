@@ -22,6 +22,7 @@ can follow the game; when they have all been shown, the full view (with your han
 your choices) is applied.
 """
 
+import dataclasses
 import json
 import os
 import queue
@@ -47,7 +48,10 @@ SERVER = os.environ.get("ORIGAMI_SERVER",
 ROOM = "main"
 POLL_MS = 2000        # "anything new?" every 2 seconds (as the web page)
 TIMEOUT_S = 15
-HIDDEN = RICE_PAPER   # stands for a card you cannot see (another player's hand, the deck)
+# Stands for a card you cannot see (another player's hand, the deck, a card set aside that
+# only its player sees). Named "?", so the table draws it face down, like the deck; it
+# counts as 1 fold, like the Carta di riso whose numbers it borrows.
+HIDDEN = dataclasses.replace(RICE_PAPER, name="?")
 COLORS = ["#8b5cf6", "#ec4899", "#ef4444", "#f97316", "#eab308", "#22c55e", "#06b6d4", "#3b82f6"]
 
 

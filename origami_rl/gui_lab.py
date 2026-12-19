@@ -24,6 +24,7 @@ from origami_rl.agents.policy import count_weights
 from origami_rl.gui_network import NetworkBuilder
 from origami_rl.env.origami_env import OrigamiEnv
 from origami_rl.i18n import t
+from origami_rl.gui_text import TextField
 from origami_rl.training.lab import (
     TrainingSeries, architecture, remembers, BASELINES, MAX_NAME,
     Settings as TrainSettings, TrainingRun, time_left, time_to_next_test, clone_model,
@@ -51,6 +52,10 @@ from origami_rl.gui_lab_common import (  # noqa: F401
 
 class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
     """Draws the Lab and reacts to clicks. back() returns to the start screen."""
+
+    # what is typed in the name box (gui_text.TextField), by its old name
+    new_name = property(lambda self: self.name_field.text,
+                    lambda self, value: self.name_field.set(value))
 
     models_scroll = 0                        # how many of the newest are scrolled past
     models_rect = pygame.Rect(0, 0, 0, 0)    # where the list is (for the wheel)
@@ -118,7 +123,7 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
         self.window_switch = None          # (function, is_fullscreen function): window button
         self.confirm_refresh = False       # Refresh during training asks "Sure?" first
         self.renaming: dict | None = None  # the saved AI whose name is being typed
-        self.new_name = ""                 # what has been typed so far
+        self.name_field = TextField(max_len=MAX_NAME)   # what has been typed so far
         self.name_box = pygame.Rect(0, 0, 0, 0)
         self.buttons: list[tuple[pygame.Rect, object]] = []
         self.font = pygame.font.SysFont("arial", 18)
@@ -178,18 +183,12 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
             return True
         if self.renaming is None:
             return False
-        if event.type == pygame.TEXTINPUT:   # a typed character (accents included)
-            self.new_name = (self.new_name + event.text)[:MAX_NAME]
-            return True
-        if event.type != pygame.KEYDOWN:
-            return False
-        if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+        used = self.name_field.handle(event)
+        if used == "enter":
             self._save_name()
-        elif event.key == pygame.K_ESCAPE:
+        elif used == "escape":
             self.renaming = None             # cancel: the old name stays
-        elif event.key == pygame.K_BACKSPACE:
-            self.new_name = self.new_name[:-1]
-        return True                          # every other key is part of the typing
+        return bool(used) or event.type == pygame.KEYDOWN   # every key is part of the typing
 
     def _rename(self, meta):
         self.renaming, self.new_name = meta, meta["name"]
@@ -764,8 +763,4 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
         self.name_box = pygame.Rect(x, y, 480, 34)
         pygame.draw.rect(self.surface, (250, 250, 245), self.name_box, border_radius=6)
         pygame.draw.rect(self.surface, BLUE, self.name_box, width=2, border_radius=6)
-        img = self.font.render(self.new_name, True, (25, 25, 25))
-        self.surface.blit(img, (x + 10, y + 7))
-        if pygame.time.get_ticks() // 500 % 2 == 0:  # the cursor blinks twice a second
-            cx = x + 12 + img.get_width()
-            pygame.draw.line(self.surface, (25, 25, 25), (cx, y + 7), (cx, y + 27), 2)
+        self.name_field.draw(self.surface, self.font, self.name_box, colour=(25, 25, 25))
