@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 process.env.ORIGAMI_SECRET = "01258";   // the Origami pattern of these tests (admins join with it)
 const ADMIN = { admin: true, pattern: "01258" };
 import { AiInfo, COLORS, deckName, Deps, handle, Room, RoomError, SOLO_AI } from "../src/server/rooms.ts";
+import { deckContents } from "../src/engine/cards.ts";
 
 function memoryDeps() {
   const rooms = new Map<string, string>();
@@ -315,4 +316,26 @@ test("the waiting room's chat: limits against spam, admins delete and mute", asy
   await fails(call(deps, { op: "say", token: bea.token, text: "ehi" }), "muted");
   await call(deps, { op: "mute", token: a.token, pub: bea.view.you.pub });     // again: unmuted
   await call(deps, { op: "say", token: bea.token, text: "grazie" });
+});
+
+test("a Draw Line card clicked on your turn: Draw and Take in one request", async () => {
+  const { deps } = memoryDeps();
+  const a = await call(deps, { op: "join", name: "andrea", ...ADMIN });
+  await call(deps, { op: "config", token: a.token, config: { families: { sea: 1, farm: 1 }, characters: ["Nobile"],
+    bots: [{ kind: "greedy", name: "Golo" }] } });
+  let v = await call(deps, { op: "start", token: a.token });
+  for (let i = 0; i < 40 && !(v.game.quickDraw > 0 && v.game.decider === v.me); i++) {
+    v = await call(deps, { op: "act", token: a.token, action: v.game.legal[0].n });
+  }
+  const draw = v.game.legal.find((x: any) => x.a.t === "StartDraw");
+  const fits = v.game.line.filter((c: string) => deckContents(v.game.variant)
+    .some(([card]) => card.name === c && card.folds <= v.game.quickDraw));
+  assert.ok(draw && fits.length, "my turn, with a card to draw");
+  const before = v.game.players[v.me].hand.length;
+  const n = v.log.length ? v.log[v.log.length - 1].n : -1;
+  v = await call(deps, { op: "act", token: a.token, action: draw.n, take: fits[0] });
+  const mine = v.log.filter((e: any) => e.n > n && e.seat === v.me).map((e: any) => e.a.t);
+  assert.deepEqual(mine.filter((t: string) => t !== "Pass").slice(0, 2), ["StartDraw", "Take"]);
+  assert.equal(v.log.find((e: any) => e.n > n && e.a.t === "Take").a.card.name, fits[0]);
+  assert.ok(v.game.players[v.me].hand.length >= before + 1 || v.game.decider !== v.me);
 });

@@ -248,13 +248,9 @@ function choose(n: number, confirmed = false) {
 /** A Draw Line card clicked on your turn: Draw, then take that card (as in the game window).
  *  If the server then offers no such Take (an effect changed the line), you stay in the draw. */
 async function quickDraw(startN: number, name: string) {
-  await choose(startN);
-  if (view?.game?.decision?.kind === "replace_line") {      // Nobile giallo: no card replaced
-    const pass = view.game.legal?.find((x: Any) => x.a.t === "Pass");
-    if (pass) await choose(pass.n);
-  }
-  const take = view?.game?.legal?.find((x: Any) => x.a.t === "Take" && x.a.card?.name === name);
-  if (take) await choose(take.n);
+  // one request: the server draws, says no to Nobile giallo's replacement, and takes the card
+  playMove("Take", false);
+  await act({ op: "act", action: startN, take: name });
 }
 
 /** "Discard this card?" with the card shown big; Confirm sends it, Cancel lets you choose again. */

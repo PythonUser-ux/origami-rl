@@ -83,12 +83,10 @@ def test_your_choices_are_sent_as_action_numbers():
     game.choose(StartDraw())
     assert net.sent[-1] == ("act", {"action": TABLE.encode(StartDraw()), "since": -1})
     assert not game.waiting_for_you()               # until the server answers
-    # one click on a Draw Line card: Draw, and when the answer offers it, Take
+    # one click on a Draw Line card: Draw and Take in the same request
     game.receive("act", {}, None)
     game.choose(DrawTake(card("Pesciolino")))
-    game.view = game_view(legal=[take], decision="take")
-    game.receive("act", game.view, None)
-    assert net.sent[-1][1]["action"] == TABLE.encode(take)
+    assert net.sent[-1][1] == {"action": TABLE.encode(StartDraw()), "since": -1, "take": "Pesciolino"}
 
 
 def test_other_players_moves_are_shown_one_at_a_time():
@@ -364,16 +362,10 @@ def test_your_own_replayed_moves_take_the_cards_out_of_your_hand():
     assert len(game.state.players[0].hand) == 2      # nothing moved: nothing changes
 
 
-def test_a_one_click_draw_with_nobile_giallo_keeps_the_line_then_takes():
+def test_a_one_click_draw_is_one_request_draw_and_take():
     net = FakeNet()
     game = OnlineGame(net, game_view(legal=[StartDraw(), PlayCard(card("Granchio"))]))
     game.choose(DrawTake(card("Pesciolino")))
-    assert net.sent[-1][0] == "act"
-    after = game_view(legal=[Pass(), Discard(card("Pesciolino"))], decision="replace_line")
-    game.absorb(after)
-    game.receive("act", after, None)                 # "replace a card first?": no
-    assert net.sent[-1] == ("act", {"action": TABLE.encode(Pass()), "since": game.seen})
-    drawing = game_view(legal=[Take(card("Pesciolino")), Pass()], decision="draw")
-    game.absorb(drawing)
-    game.receive("act", drawing, None)               # then the card clicked
-    assert net.sent[-1] == ("act", {"action": TABLE.encode(Take(card("Pesciolino"))), "since": game.seen})
+    assert net.sent == [("act", {"action": TABLE.encode(StartDraw()), "since": game.seen,
+                                 "take": "Pesciolino"})]
+    assert game.sending and game.then_take is None

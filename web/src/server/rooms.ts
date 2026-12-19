@@ -19,7 +19,7 @@ import {
   ActionTable, GreedyPlayer, Layer, NetworkPlayer, Observer, Player, RandomPlayer, readLayers, UNIVERSAL_VARIANT,
 } from "../engine/ai.ts";
 import { Action, applyAction, drawBudget, handLimit, legalActions, objectivesMet, paymentRange, score, startTracking, winners } from "../engine/rules.ts";
-import { DISCARD_POOL, GameState, decider, gameOver, newGame, MIN_PLAYERS, MAX_PLAYERS } from "../engine/state.ts";
+import { DISCARD_POOL, REPLACE_LINE, GameState, decider, gameOver, newGame, MIN_PLAYERS, MAX_PLAYERS } from "../engine/state.ts";
 import { PyRandom } from "../engine/random.ts";
 import { loadGame, saveGame, SavedGame } from "../engine/save.ts";
 
@@ -438,6 +438,21 @@ export async function handle(deps: Deps, id: string, body: Record<string, any>) 
         delete room.peeks[seat];
         const saved = saveGame(s), hiddenBefore = hidden(s, seat), lastN = room.log.at(-1)?.n ?? -1;
         move(room, s, seat, table.decode(number), now);
+        // A Draw Line card clicked on your turn ("take": its name): the Draw just made,
+        // then (Nobile giallo: no card replaced) that card, in the same request, so no screen
+        // shows the table in between, as in the game window's own games
+        if (table.decode(number).t === "StartDraw" && body.take !== undefined && body.take !== null) {
+          const yours = () => !gameOver(s) && decider(s) === seat;
+          if (yours() && s.pending[s.pending.length - 1]?.kind === REPLACE_LINE) {
+            const pass = table.legal(s).find((n) => table.decode(n).t === "Pass");
+            if (pass !== undefined) move(room, s, seat, table.decode(pass), now);
+          }
+          const take = table.legal(s).find((n) => {
+            const a = table.decode(n);
+            return a.t === "Take" && a.card.name === String(body.take);
+          });
+          if (yours() && take !== undefined) move(room, s, seat, table.decode(take), now);
+        }
         await advance(deps, room, s, table);
         const private_ = !gameOver(s) && decider(s) === seat && hidden(s, seat) === hiddenBefore
           && !room.peeks[seat] && room.log.every((e) => e.n <= lastN || e.seat === seat);

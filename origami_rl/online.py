@@ -288,17 +288,22 @@ class OnlineGame:
     # --- your choices: sent to the server ----------------------------------------------
 
     def choose(self, action) -> None:
-        if isinstance(action, DrawTake):        # one click: Draw, then take this card
-            self.then_take = Take(action.card) if action.card is not None else TakeTopDiscard()
+        if isinstance(action, DrawTake) and action.card is not None:
+            # one click on a Draw Line card: the server draws AND takes it in one request
+            # (with Nobile giallo: no card replaced), so the table never shows the step between
+            self._send_move(StartDraw(), take=action.card.name, sound=Take(action.card))
+            return
+        if isinstance(action, DrawTake):        # the top discard (Mercante): Draw, then take it
+            self.then_take = TakeTopDiscard()
             action = StartDraw()
         self._send_move(action)
 
-    def _send_move(self, action) -> None:
+    def _send_move(self, action, sound=None, **extra) -> None:
         self.sending = True
         self.legal_before = list(self._legal)
         if self.on_action is not None:
-            self.on_action(action, YOU)
-        self.net.send("act", action=self.table.encode(action), since=self.seen)
+            self.on_action(sound or action, YOU)
+        self.net.send("act", action=self.table.encode(action), since=self.seen, **extra)
 
     def undo(self) -> None:
         if self.can_undo():
