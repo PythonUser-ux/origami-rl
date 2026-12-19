@@ -648,9 +648,10 @@ class Screen:
         # are many, they are only clickable on the cards themselves.
         log_y = HEIGHT - LOG_SHOWN * 20 - 30   # (clear of the bottom edge)
         # Only the moves that are not on the table: a card is played (taken, paid...) by
-        # clicking the card itself, and drawing has its gold button under the deck.
+        # clicking the card itself, and drawing by clicking a Draw Line card (never a button,
+        # as on the web page)
         on_table = {target.action for target in self.targets if target.action is not None}
-        buttons = [a for a in legal if a not in on_table]
+        buttons = [a for a in legal if a not in on_table and not isinstance(a, StartDraw)]
         if len(buttons) > 16:
             buttons = [a for a in buttons if not isinstance(a, Pick)]
         columns = 1 if len(buttons) <= 12 else 2
