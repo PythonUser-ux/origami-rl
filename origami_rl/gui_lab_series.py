@@ -77,7 +77,7 @@ class SeriesMixin:
     def _change_series(self, name, step) -> None:
         low, high = SERIES_LIMITS[name]
         if name == "series_n":    # no more families than there are to choose from...
-            room = len(self.series_fams) * (self.series_k if self.series_repeat else 1)
+            room = len(self.series_fams) * self._series_copies()
             high = min(high, max(low, room))   # (...each up to k times, with repetitions)
         if name == "series_m":
             high = min(high, len(self.series_chars))
@@ -89,6 +89,11 @@ class SeriesMixin:
             self.series_z_to = max(self.series_z_to, self.series_z)
         if name == "series_z_to":    # ...and "to" pushes "from" down
             self.series_z = min(self.series_z, self.series_z_to)
+
+    def _series_copies(self) -> int:
+        """How many times one family may be in a deck: with Repeat families, "Same
+        family: at most"; without, once (n different families, one copy each)."""
+        return self.series_k if self.series_repeat else 1
 
     def _series_players(self) -> tuple:
         """The numbers of players of a series / general AI: 2, 3, 4 for "2 to 4"."""
@@ -125,7 +130,7 @@ class SeriesMixin:
     def _series_plan(self) -> tuple:
         """(the trainings to do, all combinations, decks too small), remembered so the
         panel does not recompute them on every frame."""
-        n, m, z, k = self.series_n, self.series_m, self._series_players(), self.series_k
+        n, m, z, k = self.series_n, self.series_m, self._series_players(), self._series_copies()
         f, c, rest, seed = self.series_skip_f, self.series_skip_c, self.series_skip, self.train.seed
         fp, cp = frozenset(self.series_fams), frozenset(self.series_chars)
         op = frozenset(self.series_obj_pool)
@@ -159,7 +164,7 @@ class SeriesMixin:
     def _mixed_pool(self) -> list:
         """The conditions of "One AI for all": the Series panel's combinations (with its
         skips), including those that already have an AI (one general AI learns them all)."""
-        n, m, z, k = self.series_n, self.series_m, self._series_players(), self.series_k
+        n, m, z, k = self.series_n, self.series_m, self._series_players(), self._series_copies()
         pools = {"family_pool": frozenset(self.series_fams),
                  "character_pool": frozenset(self.series_chars),
                  "objectives": self.series_objectives,
@@ -204,8 +209,10 @@ class SeriesMixin:
         box = self._overlay(extra=46 if self.series_objectives else 0)
         x, y = box.x + 30, box.y + 20
         self.text(t("lab_series_title"), (x, y), self.heading)
-        rows = [("series_n", "lab_series_families"), ("series_k", "lab_series_copies"),
-                ("series_m", "lab_series_characters"),
+        rows = [("series_n", "lab_series_families")]
+        if self.series_repeat:   # (without repetitions: every family once, nothing to set)
+            rows.append(("series_k", "lab_series_copies"))
+        rows += [("series_m", "lab_series_characters"),
                 ("series_z", "lab_series_players"), ("series_skip_f", "lab_series_skip_f"),
                 ("series_skip_c", "lab_series_skip_c"), ("series_skip", "lab_series_skip")]
         for i, (name, key) in enumerate(rows):

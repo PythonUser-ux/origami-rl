@@ -614,10 +614,9 @@ def test_the_series_panel_asks_only_n_m_z_and_starts_a_series(screen, tmp_path, 
     page._change_series("series_z", -1)
     page._change_series("series_z_to", 1)
     assert page._series_players() == (2, 3, 4)           # 2 to 4
-    page.series_n, page.series_k = 1, 3                  # (decks big enough for 4)
+    page.series_n = 3                                    # (decks big enough for 4)
     page.draw((0, 0))
     assert {c.players for c in page._mixed_pool()} == {2, 3, 4}
-    page.series_k = 1
     page.series_z = page.series_z_to = 2
     page.series_n, page.series_m = 2, 2                  # 36 decks x 45 Character sets
     page.series_skip_f, page.series_skip_c, page.series_skip = 50, 50, 50
@@ -1037,24 +1036,36 @@ def test_objectives_drop_down_and_count(screen):
 
 
 def test_the_series_panel_repeat_switch(screen):
-    """The Repeat families switch: n may then go past the number of families (up to k each)."""
+    """Repeat families off: n different families, one copy each (no copies setting).
+    On: n family decks in all, the same family at most k times (Sea x2 + Farm x2 = 4)."""
     from origami_rl.gui_lab import LabScreen
     from origami_rl.gui_setup import Settings
     page = LabScreen(screen.surface, Settings(), back=lambda: None)
     page.draw((0, 0))
     page._open_series()
+    page.series_n = 2
+    page.draw((0, 0))
+    assert len(page._mixed_pool()) == 36         # off: 2 different families of 9, once
+    assert all("=2" not in c.variant and "_x" not in c.variant for c in page._mixed_pool())
+    labels = []
+    page.text = lambda text, *a, **k: labels.append(text)
+    page.draw((0, 0))
+    assert "Same family: at most" not in labels  # (nothing to set without repetitions)
+    page._toggle_repeat()
+    labels.clear()
+    page.draw((0, 0))
+    assert "Same family: at most" in labels and page.series_k == 2
+    assert len(page._mixed_pool()) == 45         # on: 2 decks, Sea x2 etc. too
     page.series_fams.clear()
     page.series_fams.update({"sea", "farm"})
-    page.series_k = 2
     page._change_series("series_n", 5)
-    assert page.series_n == 2                    # 2 different families at most...
-    page._toggle_repeat()
-    page._change_series("series_n", 5)
-    assert page.series_n == 4                    # ...or 2 families x 2 copies each
-    assert {c.variant for c in page._series_plan()[0]} >= {"families:sea=2,farm=2"}
-    page._change_series("series_k", -1)          # 1 copy each: n comes back to 2
+    assert page.series_n == 4                    # 2 families x at most 2 each
+    assert {c.variant for c in page._series_plan()[0]} == {"families:sea=2,farm=2"}
+    page._change_series("series_k", -1)          # at most 1: n comes back to 2
     assert page.series_n == 2
-    page.draw((0, 0))                            # the panel draws with the switch on
+    page._toggle_repeat()                        # off: k is ignored (one copy each)
+    page.series_k = 3
+    assert [c.variant for c in page._mixed_pool()] == ["families:sea=1,farm=1"]
 
 
 def test_the_menus_and_the_ai_list_follow_the_training(screen, tmp_path, monkeypatch):

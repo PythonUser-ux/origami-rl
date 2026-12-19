@@ -87,7 +87,7 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
         self.learning_panel = False        # the "Learning rule" panel is open
         self.series_n, self.series_m, self.series_z = 2, 0, 2  # families, Characters, players
         self.series_z_to = 2               # players: from series_z to series_z_to
-        self.series_k = 1                                      # copies of each family: 1 .. k
+        self.series_k = 2   # Repeat families on: the same family at most k times (off: 1)
         self.series_repeat = False   # the same family more than once (n = family decks put together)
         # the families and Characters the series chooses its n families / m Characters from
         self.series_fams = set(FAMILY_KEYS)
