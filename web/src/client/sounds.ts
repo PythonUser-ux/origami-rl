@@ -67,3 +67,49 @@ export function playMove(t: string, byOther: boolean) {
   const name = soundFor(t);
   if (name) play(name, byOther ? 0.6 : 1);
 }
+
+// --- Music while a game is played (as in the game window: sounds.py Sounds.music) -----------
+// These tracks (frontend/origami/music): one chosen at random for each game, then in turn.
+const TRACKS = ["music/andriig-soft-soft-music-507175.mp3", "music/andriig-soft-soft-music-633094.mp3"];
+const MUSIC_VOLUME = 0.35;   // (quiet: the game's own sounds stay clear over it)
+let track: HTMLAudioElement | null = null;
+let fading: number | undefined;
+let fadingTrack: HTMLAudioElement | null = null;
+let musicWanted = false;
+let trackIndex = 0;   // which of TRACKS is playing: when it ends, the next one plays
+
+/** Call it after every change of the page: true while a game is being played. The music
+ *  starts when it becomes true and fades out when it becomes false (game over, left, sound off). */
+export function music(wanted: boolean) {
+  musicWanted = wanted;
+  wanted = wanted && enabled;
+  if (wanted === (track !== null)) return;
+  clearInterval(fading);
+  fadingTrack?.pause();     // (a track still fading out stops now)
+  fadingTrack = null;
+  if (wanted) {
+    trackIndex = Math.floor(Math.random() * TRACKS.length);   // the first: at random
+    const t = new Audio(TRACKS[trackIndex]);
+    t.volume = MUSIC_VOLUME;
+    t.addEventListener("ended", () => {     // then the other one, round and round
+      if (track !== t) return;
+      trackIndex = (trackIndex + 1) % TRACKS.length;
+      t.src = TRACKS[trackIndex];
+      t.play().catch(() => {});
+    });
+    track = t;
+    // (a browser plays sound only after a first click or key on the page: then it retries)
+    t.play().catch(() => { if (track === t) track = null; });
+  } else {
+    const t = fadingTrack = track!;
+    track = null;
+    fading = window.setInterval(() => {     // fade out in about a second
+      t.volume = Math.max(0, t.volume - MUSIC_VOLUME / 12);
+      if (t.volume === 0) { t.pause(); clearInterval(fading); fadingTrack = null; }
+    }, 100);
+  }
+}
+// the browser said "not before a click": the first click or key starts it
+for (const event of ["pointerdown", "keydown"]) {
+  window.addEventListener(event, () => { if (musicWanted && !track) music(true); }, { passive: true });
+}

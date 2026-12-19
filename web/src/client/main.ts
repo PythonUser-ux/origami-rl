@@ -9,7 +9,7 @@
 
 import { t, setLang, lang, familyName } from "./i18n.ts";
 import { familyIcon, familyMarker, rich } from "./symbols.ts";
-import { play, playMove, soundOn, toggleSound } from "./sounds.ts";
+import { music, play, playMove, soundOn, toggleSound } from "./sounds.ts";
 import { plan, fly, fresh } from "./animate.ts";
 import { chosenObjectives, deckContents, hasObjectives, objectivesCount, objectivesSuffix, withoutObjectives } from "../engine/cards.ts";
 import { OBJECTIVES } from "../engine/objectives.ts";
@@ -296,6 +296,7 @@ function cueSounds() {
   const over = view?.phase === "over" && !replaying;
   if (over && !endPlayed && view.me >= 0) play(g.winners.includes(view.me) ? "win" : "lose");
   endPlayed = over;
+  music(view?.phase === "playing");   // (a random track each game; it fades out at the end)
 }
 
 const clock = (at?: number) => at ? new Date(at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }) : "--:--";

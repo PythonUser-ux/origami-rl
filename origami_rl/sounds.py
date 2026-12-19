@@ -8,6 +8,7 @@ position of the speaker, 44,100 times per second. So we can BUILD sounds:
 Then pygame plays the numbers through the speakers.
 """
 
+import random
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,9 @@ RATE = 44_100  # samples per second (the standard for audio)
 # Your own sound files: assets/sounds/<name>.mp3 (or .ogg / .wav) replaces the built-in one.
 CUSTOM_DIR = Path(__file__).resolve().parents[1] / "assets" / "sounds"
 CUSTOM_TYPES = (".mp3", ".ogg", ".wav")
+# Music during a game: one of the files in assets/music, chosen at random for each game.
+MUSIC_DIR = Path(__file__).resolve().parents[1] / "assets" / "music"
+MUSIC_VOLUME = 0.35   # (quiet: the game's own sounds stay clear over it)
 
 
 def custom_file(name: str) -> Path | None:
@@ -126,6 +130,9 @@ class Sounds:
     def __init__(self, enabled: bool = True):
         self.enabled = enabled
         self.sounds: dict[str, pygame.mixer.Sound] = {}
+        self._music_on = False     # a track is playing (see music())
+        self._tracks: list[Path] = []   # ...the tracks of assets/music, in turn
+        self._track = 0                 # ...and which one is playing
         try:
             pygame.mixer.init(frequency=RATE, size=-16, channels=2)
         except pygame.error:
@@ -153,6 +160,34 @@ class Sounds:
     def action(self, action: Action, by_opponent: bool) -> None:
         """The sound of an action; the opponent's are a little quieter."""
         self.play(sound_for(action), 0.6 if by_opponent else 1.0)
+
+    def music(self, wanted: bool) -> None:
+        """Call it every frame: True while a game is being played. When it becomes True a
+        track of assets/music starts, chosen at random; when it ends the next one plays,
+        round and round (with two tracks: one, the other, the first again...). When it
+        becomes False (the game is over, you left it, or the sound is off) it fades out."""
+        try:
+            if wanted == self._music_on:
+                if wanted and self._tracks and not pygame.mixer.music.get_busy():
+                    self._track = (self._track + 1) % len(self._tracks)   # ended: the next
+                    self._play_track(fade_ms=0)
+                return
+            self._music_on = wanted
+            if not wanted:
+                pygame.mixer.music.fadeout(1200)
+                return
+            self._tracks = sorted(p for p in MUSIC_DIR.glob("*")
+                                  if p.suffix.lower() in CUSTOM_TYPES)
+            if self._tracks:
+                self._track = random.randrange(len(self._tracks))
+                self._play_track(fade_ms=1500)
+        except pygame.error:
+            self._tracks = []   # no audio device, or a file pygame cannot read: no music
+
+    def _play_track(self, fade_ms: int) -> None:
+        pygame.mixer.music.load(str(self._tracks[self._track]))
+        pygame.mixer.music.set_volume(MUSIC_VOLUME)
+        pygame.mixer.music.play(fade_ms=fade_ms)      # once: then music() plays the next
 
     def toggle(self) -> bool:
         self.enabled = not self.enabled

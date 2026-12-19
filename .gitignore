@@ -28,3 +28,6 @@ node_modules/
 .lab_settings.json
 # your online nickname and room pass (secret)
 .online_profile.json
+
+# music for the games: your own tracks (licence of the source site, not this repository)
+assets/music/

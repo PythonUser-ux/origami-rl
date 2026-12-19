@@ -492,6 +492,8 @@ def main() -> None:
         online.update(now)      # an online room: its news (also while its game is shown)
         lab_page, menu_x = place_screens(canvas_w)   # (a click may have changed the page)
         mouse = in_menu(to_canvas(pygame.mouse.get_pos(), area, canvas_w))
+        # Music while a game is played (a random track each game; off when it ends)
+        sounds.music(mode == "game" and game is not None and not game.over and sounds.enabled)
         if mode == "setup":
             setup.draw(mouse)
         elif mode == "lab":
