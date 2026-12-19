@@ -429,6 +429,7 @@ def main() -> None:
                     game.choose(action)
                     next_auto_move = now + 250
 
+        lab.follow_training()   # the menus show the conditions of the training going on
         lab_page, menu_x = place_screens(canvas_w)   # (a click may have changed the page)
         mouse = in_menu(to_canvas(pygame.mouse.get_pos(), area, canvas_w))
         if mode == "setup":

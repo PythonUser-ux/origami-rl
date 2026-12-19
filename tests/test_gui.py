@@ -1055,3 +1055,43 @@ def test_the_series_panel_repeat_switch(screen):
     page._change_series("series_k", -1)          # 1 copy each: n comes back to 2
     assert page.series_n == 2
     page.draw((0, 0))                            # the panel draws with the switch on
+
+
+def test_the_menus_and_the_ai_list_follow_the_training(screen, tmp_path, monkeypatch):
+    """While an AI trains, the start screen and the Lab show its conditions, and "AI for
+    these conditions" lists the AIs trained like it (a mix: those of any of its decks)."""
+    import json
+    from types import SimpleNamespace
+    from origami_rl.gui_lab import LabScreen
+    from origami_rl.gui_setup import Settings
+    from origami_rl.training import lab as lab_module
+    from origami_rl.training.lab import Conditions, Mixed, family_deck
+    monkeypatch.setattr(lab_module, "MODELS", tmp_path)
+    sea_sky, sea_farm = family_deck(["sea", "sky"]), family_deck(["sea", "farm"])
+    for n, variant, players in ((1, sea_sky, 3), (2, sea_farm, 2), (3, sea_sky, 2)):
+        meta = {"id": f"m{n}", "name": f"AI {n}", "variant": variant, "players": players,
+                "characters": []}
+        (tmp_path / f"m{n}.json").write_text(json.dumps(meta))
+        (tmp_path / f"m{n}.pt").write_bytes(b"")
+    main = Settings(players=4)                    # the start screen: something else
+    page = LabScreen(screen.surface, main, back=lambda: None, images=screen.images)
+    page.enter()
+    assert page.models() == []
+    page.run = SimpleNamespace(conditions=Conditions(sea_sky, 3), active=True, tests=[],
+                               status="running")
+    page.follow_training()
+    assert main.players == 3 and main.conditions().variant == sea_sky   # the start screen
+    assert page.game_settings.conditions() == Conditions(sea_sky, 3)    # the Lab
+    assert [m["id"] for m in page.models()] == ["m1"]
+    main.players = 2                              # changed afterwards: allowed...
+    page.follow_training()
+    assert main.players == 2
+    assert [m["id"] for m in page.models()] == ["m1"]   # ...the list still follows it
+    page.run = SimpleNamespace(conditions=Mixed((Conditions(sea_sky, 2), Conditions(sea_farm, 2))),
+                               active=True, tests=[], status="running")
+    page.follow_training()                        # a mix: no single deck to set
+    assert main.players == 2
+    assert [m["id"] for m in page.models()] == ["m2", "m3"]
+    page.run.status, page.run.active = "done", False   # over: the Lab's own conditions again
+    page.follow_training()
+    assert [m["id"] for m in page.models()] == ["m1"]

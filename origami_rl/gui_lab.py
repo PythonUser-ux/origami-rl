@@ -26,8 +26,9 @@ from origami_rl.env.origami_env import OrigamiEnv
 from origami_rl.i18n import t
 from origami_rl.training.lab import (
     TrainingSeries, architecture, remembers, BASELINES, MAX_NAME,
-    Settings as TrainSettings, TrainingRun, time_left, clone_model, delete_model,
-    is_universal, matching_models, rename_model,
+    Settings as TrainSettings, TrainingRun, time_left, time_to_next_test, clone_model,
+    delete_model,
+    is_universal, matching_models, rename_model, Mixed, list_models, pool_of, trained_on,
 )
 from origami_rl.gui_lab_common import (
     BLUE, BUTTON, BUTTON_HOVER, BUTTON_ON, CHART, CHART_PANEL, CHOICES, DANGER,
@@ -124,6 +125,7 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
         self.heading = pygame.font.SysFont("arial", 22, bold=True)
         self.title = pygame.font.SysFont("arial", 34, bold=True)
         self._models = (None, 0, [])
+        self._followed = None            # the training conditions last copied to the screens
         # Your own settings, while those of a saved AI are shown for Continue (None: none)
         self._own_tests: TrainSettings | None = None
         self._gray_after: list = []   # (first button, rect) of rows to gray out
@@ -200,13 +202,42 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
         self._forget_models()
 
     def models(self) -> list[dict]:
-        """Saved AIs for the current conditions (re-read when something may have changed)."""
-        conditions = self.game_settings.conditions()
+        """Saved AIs for the current conditions (re-read when something may have changed).
+        While an AI trains: those trained for ITS conditions, whatever the Lab's are. A mix
+        of conditions (one AI for all): every AI trained on at least one of them."""
+        conditions = self.training_conditions() or self.game_settings.conditions()
         key = (conditions, len(self.run.tests) if self.run else 0, self.run and self.run.status,
                len(self.testing))
         if self._models[0] != key:
-            self._models = (key, 0, matching_models(conditions))
+            if isinstance(conditions, Mixed):
+                pool = set(pool_of(conditions))
+                found = [m for m in list_models() if pool & set(trained_on(m))]
+            else:
+                found = matching_models(conditions)
+            self._models = (key, 0, found)
         return self._models[2]
+
+    def training_conditions(self):
+        """The conditions of the training going on (a series: its current one), or None."""
+        series = self.series
+        run = series.run if series is not None and series.run is not None else self.run
+        return run.conditions if run is not None and run.active else None
+
+    def follow_training(self) -> None:
+        """Called every frame. When a training starts (or a series moves on to its next
+        conditions), the start screen and the Lab are set to its conditions, so they show
+        the game it learns and "AI for these conditions" the AIs trained like it. Set once
+        per training: you can still change them afterwards. A mix of conditions (one AI for
+        all) has no single deck to set: there only the list follows it (see models)."""
+        conditions = self.training_conditions()
+        if conditions == self._followed:
+            return
+        self._followed = conditions
+        if conditions is not None and not isinstance(conditions, Mixed):
+            for settings in {id(s): s for s in (self.main_settings, self.game_settings)}.values():
+                settings.load_conditions(conditions.variant, conditions.players,
+                                         conditions.characters)
+        self._forget_models()
 
     def _forget_models(self):
         self._models = (None, 0, [])
@@ -524,6 +555,14 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
                      deck=what, n=c.players) + "\n" + line  # 2 lines: series, training
         return line
 
+    @staticmethod
+    def _about(seconds: float) -> str:
+        """A rough time: "8 min", or "3 h 8 min" (at least 1 min)."""
+        minutes = max(1, round(seconds / 60))
+        hours, minutes = divmod(minutes, 60)     # 188 min -> 3 h 8 min
+        return (t("lab_hours_minutes", h=hours, n=minutes) if hours
+                else t("lab_minutes", n=minutes))
+
     def _run_line(self) -> str:
         run = self.run
         if run is None:
@@ -534,12 +573,10 @@ class LabScreen(ChartMixin, SeriesMixin, TestsMixin):
             # counted), outliers left out (lab.time_left). Changes only when one ends.
             seconds = time_left(run) if getattr(run, "update_seconds", None) else None
             if seconds is not None:   # (outliers left out: see lab.typical_mean)
-                minutes = max(1, round(seconds / 60))
-                hours, minutes = divmod(minutes, 60)     # 188 min -> 3 h 8 min
-                left = (t("lab_hours_minutes", h=hours, n=minutes) if hours
-                        else t("lab_minutes", n=minutes))
                 line = t("lab_status_running", u=run.update, total=run.target,
-                         time=duration(run.elapsed), left=left)
+                         time=duration(run.elapsed), left=self._about(seconds))
+                if not getattr(run, "testing", False):   # (during a test: "Testing...")
+                    line += t("lab_next_test", left=self._about(time_to_next_test(run)))
             else:                               # no update finished yet: nothing to go by
                 line = t("lab_status_running_start", u=run.update, total=run.target,
                          time=duration(run.elapsed))
