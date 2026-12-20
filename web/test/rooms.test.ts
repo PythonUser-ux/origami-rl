@@ -363,7 +363,8 @@ test("a Draw Line card clicked on your turn: Draw and Take in one request", asyn
 // the server marks those moves (fx: the card, to: the chosen player) so the others can be told.
 test("the cards that hit the others without asking are marked in the log", async () => {
   const seen = new Set<string>();
-  for (let game = 0; game < 40 && seen.size < 3; game++) {
+  const hits = () => ["Colomba", "Leprecauno", "Renna"].some((c) => seen.has(c));
+  for (let game = 0; game < 60 && !hits(); game++) {
     const { deps } = memoryDeps();
     const call = (body: object) => handle(deps, "main", body) as Promise<any>;
     const me = await call({ op: "join", name: "Andrea", admin: true, pattern: "01258" });
@@ -375,11 +376,11 @@ test("the cards that hit the others without asking are marked in the log", async
       if (v.game.peek) { v = await call({ op: "close_look", token: me.token }); continue; }
       if (!v.game.legal.length) { v = await call({ op: "view", token: me.token }); continue; }
       v = await call({ op: "act", token: me.token, action: v.game.legal[(moves * 7919 + game) % v.game.legal.length].n });
-    }
-    const room = JSON.parse(JSON.stringify(await deps.load("main"))).room as Room;
-    for (const e of room.log) if (e.a.fx) {
-      seen.add(e.a.fx);
-      if (e.a.fx === "Volpe artica") assert.ok(Number.isInteger(e.a.to), "Volpe artica: whom it chose");
+      // (looked at after every move: the room keeps only its last 200 moves)
+      for (const e of (await deps.load("main"))!.room.log) if (e.a.fx) {
+        seen.add(e.a.fx);
+        if (e.a.fx === "Volpe artica") assert.ok(Number.isInteger(e.a.to), "Volpe artica: whom it chose");
+      }
     }
   }
   assert.ok(["Colomba", "Leprecauno", "Renna"].some((c) => seen.has(c)), `marked: ${[...seen].join(", ")}`);
