@@ -826,6 +826,34 @@ def test_on_your_turn_a_draw_line_card_is_drawn_in_one_click(screen):
     assert Take(card) in game.legal()      # what the click does next
 
 
+def test_while_drawing_end_turn_is_a_button_under_the_deck(screen):
+    from origami_rl.engine.rules import Pass, StartDraw, Take
+    from origami_rl.engine.state import DRAW, MAIN
+    from origami_rl.gui_table import BIG, MID_Y
+    for seed in range(40):
+        game = Controller("sea_x3", seed, "random")
+        for _ in range(2000):   # play on (your choices: the first one) until your turn starts
+            if game.waiting_for_you() and game.state.pending[-1].kind == MAIN:
+                break
+            if game.waiting_for_you():
+                game.choose(game.legal()[0])
+            else:
+                game.advance_one()
+        game.choose(StartDraw())
+        cheap = [a for a in game.legal() if isinstance(a, Take) and a.card.folds == 1]
+        if not cheap:
+            continue
+        game.choose(cheap[0])
+        if not (game.waiting_for_you() and game.state.pending[-1].kind == DRAW and Pass() in game.legal()):
+            continue
+        screen.draw(game, (0, 0), None)
+        stop = [t for t in screen.targets if t.action == Pass()]
+        assert len(stop) == 1
+        assert stop[0].rect.top > MID_Y + BIG[1] and stop[0].rect.left < 145   # under the deck
+        return
+    raise AssertionError("no game with a draw that can go on")
+
+
 def test_the_ai_filter_counts_families():
     from origami_rl.gui_setup import AiFilter
     one = {"variant": "sea_x3", "players": 2}

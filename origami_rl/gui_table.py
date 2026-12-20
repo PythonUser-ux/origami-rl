@@ -12,7 +12,7 @@ import pygame
 from origami_rl.engine.cards import Card
 from origami_rl.engine.objectives import OBJECTIVES
 from origami_rl.engine.rules import (
-    Action, Discard, Give, Pay, Pick, Place, PlayCard, PlayDiscard, StartDraw, Take,
+    Action, Discard, Give, Pass, Pay, Pick, Place, PlayCard, PlayDiscard, StartDraw, Take,
     TakeTopDiscard, UseSpecial, objectives_met, draw_budget, active, score, winners,
     hand_limit, hand_limit_changes, HAND_SIZE_LIMIT,
 )
@@ -400,6 +400,15 @@ class Screen:
             deck = pygame.Rect((20, MID_Y), BIG)
             self.images.ring(self.surface, GLOW, deck.inflate(6, 6), 4, 8)
             self.targets.append(Target(deck, None, draw))
+        # While drawing: "End turn" is a gold button under the deck (not in the side panel)
+        if s.pending and s.pending[-1].kind == DRAW and Pass() in legal:
+            stop = pygame.Rect(20, MID_Y + BIG[1] + 8, BIG[0], 30)
+            hover = stop.collidepoint(hover_pos)
+            pygame.draw.rect(self.surface, (255, 228, 90) if hover else GLOW, stop, border_radius=8)
+            label = self.fit_text(describe_action(Pass(), s), stop.width - 10)
+            width = self.small.size(label)[0]
+            self.text(label, (stop.centerx - width // 2, stop.y + 7), self.small, (40, 32, 0))
+            self.targets.append(Target(stop, None, Pass()))
         self.text(t("discard_pile", n=len(s.discard)), (145, MID_Y - 24), self.small)
         # On your turn a Draw Line card can be clicked straight away: Draw, then take it
         # (with Nobile giallo too: clicking a card means keeping the line as it is; the
@@ -500,7 +509,11 @@ class Screen:
         buttons = [a for a in legal if a not in on_table]
         if len(buttons) > 4:
             buttons = []                      # a long list stays in the side panel
-        lines = self.wrap(describe_decision(s) + cause_text(game), room, self.title)[:4]
+        why = cause_text(game)
+        # an ordinary draw needs no words (the Draw Line glows, "End turn" is under the deck);
+        # a card's draw keeps them, with which card it is (Calamaro...), as on the website
+        ask = "" if s.pending[-1].kind == DRAW and not why else describe_decision(s) + why
+        lines = self.wrap(ask, room, self.title)[:4] if ask else []
         height = 30 * len(lines) + 40 * len(buttons)
         # Beside the hand; or, when the hand fills the row, ending just above its cards
         y = HAND_Y - 12 - height if above else min(HAND_Y + 6, HEIGHT - 12 - height)

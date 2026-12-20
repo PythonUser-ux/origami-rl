@@ -253,7 +253,10 @@ async function act(body: object) {
   } finally {
     busy = false;
   }
-  render(true);
+  // (the others' moves that came with the answer are being replayed already: that drew the
+  // table, your move's cards flying and the Draw Line refilling. Drawing it again at once
+  // would cut those short: the refilled cards just appeared.)
+  if (!replaying) render(true);
 }
 
 function choose(n: number, confirmed = false) {
@@ -286,6 +289,29 @@ function confirmDiscard(name: string, yes: () => void) {
   document.body.append(box);
 }
 
+/** The Draw Line cards still coming in (their animation running): card name -> time so far. */
+function comingIn(): Map<string, number> {
+  const coming = new Map<string, number>();
+  for (const el of document.querySelectorAll<HTMLElement>(".line .card.enter")) {
+    const run = el.getAnimations()[0];
+    if (run && run.playState !== "finished") coming.set(el.getAttribute("aria-label") ?? "", Number(run.currentTime ?? 0));
+  }
+  return coming;
+}
+
+/** After a redraw: those cards go on coming in from where they were, instead of simply
+ *  appearing (the page may be redrawn while the Draw Line refills, and the line may shift). */
+function stillComingIn(coming: Map<string, number>) {
+  if (!coming.size) return;
+  for (const el of document.querySelectorAll<HTMLElement>(".line .card")) {
+    const time = coming.get(el.getAttribute("aria-label") ?? "");
+    if (time === undefined) continue;
+    el.classList.add("enter");
+    const run = el.getAnimations()[0];
+    if (run) run.currentTime = time;
+  }
+}
+
 /** Redraw if something changed; never while the person is typing in a box. */
 function render(force = false) {
   if (!view) return;
@@ -298,10 +324,12 @@ function render(force = false) {
   }
   shown = key;
   const scroll = window.scrollY;
+  const coming = comingIn();
   if (!view.you) renderJoin();
   else if (view.phase === "lobby") { lastLine = lastHand = null; renderLobby(); }
   else renderGame();
   window.scrollTo(0, scroll);
+  stillComingIn(coming);
   keepLandingHidden();   // (redrawn while a card flies: its landing spot stays empty)
   fly();   // cards noted by planMove move from where they were to where they are now
   cueSounds();
@@ -377,7 +405,7 @@ function topBar(playing = false) {
     playing && window.innerWidth >= DESK_MIN_WIDTH ? h("button", { type: "button", class: "ghost", onclick: toggleLayout,
       title: t(wantsDesk() ? "layout_phone" : "layout_desk") }, wantsDesk() ? "📱" : "🖥") : null,
     view?.you ? h("button", { type: "button", class: "ghost", onclick: leave }, t("leave")) : null,
-    localStorage.getItem("anki.secret") ? h("button", { type: "button", class: "ghost", title: t("unlock_other"),
+    localStorage.getItem("anki.secret") && !SOLO ? h("button", { type: "button", class: "ghost", title: t("unlock_other"),
       "aria-label": t("unlock_other"), onclick: toLockScreen }, "🔒") : null);
 }
 
@@ -891,12 +919,14 @@ function renderGame() {
   const myHand: string[] = me >= 0 ? g.players[me].hand ?? [] : [];
   const kind = d?.kind;
   let drawX: Any = null;   // the Draw action: click the deck
+  let stopX: Any = null;   // while drawing, "End turn": a button under the deck (not in the panel)
   placeAt = new Map();      // where the new card can go: a glowing slot by that collection
   specialAt = new Map();    // collections whose top card's special action you can use now
   for (const x of legal) {
     const a = x.a;
     const name = a.card?.name;
     if (a.t === "StartDraw") drawX = x;
+    else if (a.t === "Pass" && kind === "draw" && mine) stopX = x;
     else if (a.t === "Place" && mine) placeAt.set(a.collection, x);
     else if (a.t === "UseSpecial" && mine) specialAt.set(a.source, x);   // its card glows (no button)
     else if (!name) panel.push(x);
@@ -932,7 +962,8 @@ function renderGame() {
       // Drawing = clicking a Draw Line card. The deck is clicked only to draw with Nobile
       // giallo's "replace a line card first", which a card click skips (as in the game window)
       h("div", { class: "pile", "data-zone": "deck" }, card(null, { small: true, label: String(g.deck),
-        hot: !!deckDraw, onClick: deckDraw ? () => choose(deckDraw.n) : () => {} }), h("small", {}, t("deck"))),
+        hot: !!deckDraw, onClick: deckDraw ? () => choose(deckDraw.n) : () => {} }), h("small", {}, t("deck")),
+        stopX ? h("button", { type: "button", class: "btn draw", onclick: () => choose(stopX.n) }, t("a_stop")) : null),
       h("div", { class: "pile", "data-zone": "discard" }, g.discard.length ? card(g.discard[g.discard.length - 1], { small: true, label: String(g.discard.length),
         onClick: () => showList(t("discard"), [...g.discard].reverse()) }) : h("div", { class: "empty small" }), h("small", {}, t("discard"))),
       g.rice ? h("div", { class: "pile" }, card("Carta di riso", { small: true, label: String(g.rice) }), h("small", {}, t("rice"))) : null,
@@ -948,9 +979,13 @@ function renderGame() {
   const hand = me >= 0 ? h("section", { class: "hand" }, ...(g.players[me].hand ?? []).map((c: string, i: number) =>
     card(c, { hot: onHand.has(c), onClick: hot(onHand, c), enter: newInHand.has(i) }))) : null;
 
+  // the table look: a question about your cards (which to pass, discard...) is written right of
+  // your hand, as in the game window; "Your turn!" stays in the panel
+  const asking = desk && mine && !replaying && !over && !!d && d.kind !== "main" && !!question(d, g);
+  const ask = asking ? h("div", { class: "hand-ask" }, h("p", {}, ...rich(question(d, g) + causeText(d), familyName))) : null;
   const told = notices.length && !over ? h("section", { class: "notices" }, ...notices.map((n) => h("p", {}, "⚠ " + n))) : null;
   const prompt = replaying ? replayBox(g) : over ? finalRanking() : h("section", { class: `prompt${mine ? " mine" : ""}` },
-    h("p", {}, ...(mine ? rich(question(d, g) + causeText(d), familyName) : [t("waiting_for", { name: view.seats[g.decider]?.name ?? "" })])),
+    asking ? null : h("p", {}, ...(mine ? rich(question(d, g) + causeText(d), familyName) : [t("waiting_for", { name: view.seats[g.decider]?.name ?? "" })])),
     me < 0 ? h("small", { class: "muted" }, t("watching")) : null,
     mine ? h("div", { class: "actions" }, ...panel.map((x) => actionButton(x, g)),
       g.canUndo ? h("button", { type: "button", class: "btn act undo", onclick: () => act({ op: "undo" }) }, t("undo")) : null) : null);
@@ -971,7 +1006,7 @@ function renderGame() {
   if (desk) {   // computer or tablet: like the desktop game (table on the left, panel on the right)
     app.replaceChildren(h("div", { class: "screen game desk" }, topBar(true),
       h("div", { class: "desk-grid" },
-        h("div", { class: "felt" }, opponents, table, myBox, hand),
+        h("div", { class: "felt" }, opponents, table, myBox, ask ? h("div", { class: "hand-row" }, hand, ask) : hand),
         h("aside", { class: "side" }, told, prompt, lastTurns(g), showArea, objectivesBox(g), admin, log)),
       replaying ? null : peekBox(g)));
     return;
@@ -1431,9 +1466,9 @@ function question(d: Any, g: Any): string {
     case "main": return t("ask_main");
     case "draw":
       if (d.exact) return t("ask_draw_exact", { budget: d.budget });   // exact: Ragno
-      // on a phone an ordinary draw needs no words (the Draw Line glows); a card's draw keeps
-      // them, followed by which card it is (Calamaro...)
-      return d.cause || deskLayout() ? t("ask_draw", { budget: d.budget }) : "";
+      // an ordinary draw needs no words (the Draw Line glows, "End turn" is under the deck);
+      // a card's draw keeps them, followed by which card it is (Calamaro...)
+      return d.cause ? t("ask_draw", { budget: d.budget }) : "";
     case "choose_play": {
       const what = d.card ? d.card : d.family ? t("an_family_origami", { family: fam }) : t("an_origami");
       let extra = d.cost !== null ? t("cost_extra", { n: d.cost }) : "";
