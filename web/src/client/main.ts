@@ -10,7 +10,7 @@
 import { t, setLang, lang, familyName } from "./i18n.ts";
 import { familyIcon, familyMarker, rich } from "./symbols.ts";
 import { music, musicOn, play, playMove, soundOn, toggleMusic, toggleSound } from "./sounds.ts";
-import { plan, fly, fresh, animationsOn, reduceMotion, toggleAnimations } from "./animate.ts";
+import { plan, fly, fresh, animationsOn, busyMs, reduceMotion, toggleAnimations } from "./animate.ts";
 import { chosenObjectives, deckContents, hasObjectives, objectivesCount, objectivesSuffix, withoutObjectives } from "../engine/cards.ts";
 import { OBJECTIVES } from "../engine/objectives.ts";
 import { STARTING_FOLDS } from "../engine/state.ts";
@@ -56,7 +56,9 @@ async function roomCall(body: object): Promise<Any> {
 // phone replays the moves it has not shown yet one at a time (the server sends each with
 // a picture of the public table right after it), and gives you the turn at the end.
 
-const MOVE_MS = 1300;   // how long each of the other players' moves stays on screen
+// Between two moves of the other players: at least this long, and until the cards of the
+// move have landed plus a pause (as the game window: gui_table.py OPPONENT_DELAY_MS)
+const OPPONENT_DELAY_MS = 650;
 let seen: number | null = null;   // the last move shown (null: just opened, nothing to replay)
 const queue: Any[] = [];          // moves still to show
 let replaying: Any = null;        // the move on screen now
@@ -87,8 +89,8 @@ function nextMove() {
   replaying = queue.shift() ?? null;
   if (replaying) { playMove(replaying.a.t, true); planMove(replaying.seat, replaying.a, replaying.snap?.l); }
   clearTimeout(timer);
-  if (replaying) timer = window.setTimeout(nextMove, MOVE_MS);
-  render(true);
+  render(true);   // (this starts the move's flights: busyMs() then knows how long they take)
+  if (replaying) timer = window.setTimeout(nextMove, Math.max(OPPONENT_DELAY_MS, busyMs()));
 }
 
 function stopReplay() {
@@ -1059,10 +1061,10 @@ function showDeal(deal: Any, v: Any) {
     ...deal.hands.map((_: Any, i: number) => seat(i)), foot));
   let k = 0;
   let timer = 0;
-  const give = (animate: boolean) => {
+  const give = () => {
     const [i, name] = order[k++];
     folds[i] += deckFolds[name] ?? 0;
-    rows[i].append(card(name, { small: true, enter: animate }));
+    rows[i].append(card(name, { small: true }));   // (each card simply appears, as in the game window)
     count(i);
   };
   const close = () => {
@@ -1078,18 +1080,18 @@ function showDeal(deal: Any, v: Any) {
     h("button", { type: "button", class: "btn primary", onclick: close }, t("deal_go")));
   const step = () => {
     if (k >= order.length) return end();
-    give(true);
+    give();
     play("take", 0.6);
     timer = window.setTimeout(step, DEAL_MS);
   };
   foot.append(h("button", { type: "button", class: "btn", onclick: () => {
     clearTimeout(timer);
-    while (k < order.length) give(false);
+    while (k < order.length) give();
     end();
   } }, t("deal_skip")));
   document.body.append(box);
   if (reduceMotion()) {           // animations off: the whole deal at once
-    while (k < order.length) give(false);
+    while (k < order.length) give();
     end();
     return;
   }

@@ -21,7 +21,13 @@ export function toggleAnimations(): boolean {
   document.body.classList.toggle("no-anim", !animations);
   return animations;
 }
-export const FLY_MS = 550;
+// The same timing as the game window (origami_rl/gui_flights.py FLY_MS, PAUSE_MS)
+export const FLY_MS = 500;     // how long a card flies
+export const PAUSE_MS = 250;   // between two flights, and before the next move after them
+let busyUntil = 0;             // when the cards of the last move will have landed (+ the pause)
+
+/** How long until the cards now moving have landed, plus the pause (0: nothing moving). */
+export const busyMs = () => Math.max(0, busyUntil - performance.now());
 
 interface Flight {
   from: DOMRect;
@@ -44,8 +50,18 @@ export function fly() {
   const flights = planned;
   planned = [];
   // a card shown big or a player being inspected covers the table: nothing flies over it
-  if (document.querySelector(".inspector, .overlay.viewer")) return;
-  for (const f of flights) {
+  const covered = !!document.querySelector(".inspector, .overlay.viewer");
+  // one after the other, as in the game window: each flight starts when the one before
+  // landed, plus the pause; the new cards (Draw Line refilled, drawn from the deck) come in last
+  let wait = 0;
+  const step = FLY_MS + PAUSE_MS;
+  const flying = covered || reduceMotion() ? [] : flights;
+  const entering = !reduceMotion() && document.querySelector(".card.enter") !== null;
+  document.body.style.setProperty("--enter-delay", `${flying.length * step}ms`);
+  busyUntil = performance.now() + flying.length * step + (entering ? step : 0);
+  for (const f of flying) {
+    const delay = wait;
+    wait += step;
     const target = f.to();
     if (!target) continue;
     const to = target.getBoundingClientRect();
@@ -54,6 +70,7 @@ export function fly() {
     const w = f.from.width, hgt = f.from.height;
     const ghost = document.createElement("div");
     ghost.className = `flying${f.image ? "" : " back"}`;
+    if (delay) ghost.style.visibility = "hidden";   // (its turn has not come yet)
     Object.assign(ghost.style, { left: `${f.from.left}px`, top: `${f.from.top}px`, width: `${w}px`, height: `${hgt}px` });
     if (f.image) {
       const img = document.createElement("img");
@@ -71,7 +88,8 @@ export function fly() {
       { transform: "translate(0, 0) scale(1) rotate(0deg)", opacity: 1 },
       { transform: `translate(${dx / 2}px, ${dy / 2 - lift}px) scale(${(1 + scale) / 2}) rotate(${dx > 0 ? 6 : -6}deg)`, opacity: 1, offset: 0.5 },
       { transform: `translate(${dx}px, ${dy}px) scale(${scale}) rotate(0deg)`, opacity: 0.6 },
-    ], { duration: FLY_MS, easing: "cubic-bezier(.3,.7,.3,1)" }).finished.finally(() => ghost.remove());
+    ], { duration: FLY_MS, delay, easing: "cubic-bezier(.3,.7,.3,1)" }).finished.finally(() => ghost.remove());
+    if (delay) window.setTimeout(() => { ghost.style.visibility = ""; }, delay);
   }
 }
 
