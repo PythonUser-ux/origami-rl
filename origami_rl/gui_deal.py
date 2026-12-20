@@ -14,7 +14,7 @@ from origami_rl.engine.state import STARTING_FOLDS
 from origami_rl.i18n import t
 from origami_rl import prefs
 
-CARD_MS = 420          # one card every this many milliseconds
+CARD_MS = 370          # one card every this many milliseconds
 GOLD = (255, 214, 0)
 WHITE = (245, 245, 240)
 MUTED = (190, 205, 195)

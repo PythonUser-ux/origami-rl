@@ -23,7 +23,7 @@ export function toggleAnimations(): boolean {
 }
 // The same timing as the game window (origami_rl/gui_flights.py FLY_MS, PAUSE_MS)
 export const FLY_MS = 500;     // how long a card flies
-export const PAUSE_MS = 250;   // between two flights, and before the next move after them
+export const PAUSE_MS = 200;   // between two flights, and before the next move after them
 let busyUntil = 0;             // when the cards of the last move will have landed (+ the pause)
 
 /** How long until the cards now moving have landed, plus the pause (0: nothing moving). */

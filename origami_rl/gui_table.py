@@ -40,7 +40,7 @@ LOG_KEEP, LOG_SHOWN = 30, 9         # the moves list: the last 30, 9 in sight (w
 MAX_GAME_WIDTH = 2560               # the table grows to fill wide screens, up to this
 BIG = (106, 159)                    # Draw Line and discard pile
 HAND = (106, 159)                   # your hand
-HAND_GROW = 1.25                    # the hand card under the mouse grows this much
+HAND_GROW = 1.35                    # the hand card under the mouse grows this much
 HAND_SPREAD = 22                    # ...and the others slide this far away from it
 SMALL = (85, 127)                   # collections
 MINI = (68, 102)                    # opponents' collections with 3+ players
@@ -61,7 +61,7 @@ BUTTON = (40, 60, 90)
 BUTTON_HOVER = (70, 100, 150)
 OFF = (140, 150, 160)                # a switched-off button's picture
 
-OPPONENT_DELAY_MS = 650             # pause between the opponent's moves, so you can follow
+OPPONENT_DELAY_MS = 600             # pause between the opponent's moves, so you can follow
 
 
 # --- Drawing -------------------------------------------------------------------------

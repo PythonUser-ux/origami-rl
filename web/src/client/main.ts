@@ -58,7 +58,7 @@ async function roomCall(body: object): Promise<Any> {
 
 // Between two moves of the other players: at least this long, and until the cards of the
 // move have landed plus a pause (as the game window: gui_table.py OPPONENT_DELAY_MS)
-const OPPONENT_DELAY_MS = 650;
+const OPPONENT_DELAY_MS = 600;
 let seen: number | null = null;   // the last move shown (null: just opened, nothing to replay)
 const queue: Any[] = [];          // moves still to show
 let replaying: Any = null;        // the move on screen now
@@ -1015,7 +1015,7 @@ function deskPlayer(i: number, g: Any, me = false, wide = false) {
 // replays that deal card by card, face up, with each player's folds adding up, so everyone
 // sees the rule at work: a player with 10 folds or more gets no more cards. Then: who starts.
 
-const DEAL_MS = 420;
+const DEAL_MS = 370;
 let dealing = false;
 
 /** The deal one card at a time, rebuilt from the hands: seat after seat, each hand's next card,

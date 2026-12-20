@@ -29,7 +29,7 @@ import pygame
 from origami_rl import prefs
 
 FLY_MS = 500          # how long a card flies
-PAUSE_MS = 250        # between two flights, and before the next move after a flight
+PAUSE_MS = 200        # between two flights, and before the next move after a flight
 MAX_FLIGHTS = 12      # more arrivals at once (a new deal, a big jump): no animation
 MAX_QUEUE_MS = 2500   # flights waiting longer than this (many fast clicks): skip them
 
