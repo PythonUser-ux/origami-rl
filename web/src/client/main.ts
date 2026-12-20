@@ -962,8 +962,9 @@ function renderGame() {
       // Drawing = clicking a Draw Line card. The deck is clicked only to draw with Nobile
       // giallo's "replace a line card first", which a card click skips (as in the game window)
       h("div", { class: "pile", "data-zone": "deck" }, card(null, { small: true, label: String(g.deck),
-        hot: !!deckDraw, onClick: deckDraw ? () => choose(deckDraw.n) : () => {} }), h("small", {}, t("deck")),
-        stopX ? h("button", { type: "button", class: "btn draw", onclick: () => choose(stopX.n) }, t("a_stop")) : null),
+        hot: !!deckDraw, onClick: deckDraw ? () => choose(deckDraw.n) : () => {} }),
+        // while drawing, "End turn" takes the place of the word "Deck" (so the table keeps its height)
+        stopX ? h("button", { type: "button", class: "btn draw stop", onclick: () => choose(stopX.n) }, t("a_stop")) : h("small", {}, t("deck"))),
       h("div", { class: "pile", "data-zone": "discard" }, g.discard.length ? card(g.discard[g.discard.length - 1], { small: true, label: String(g.discard.length),
         onClick: () => showList(t("discard"), [...g.discard].reverse()) }) : h("div", { class: "empty small" }), h("small", {}, t("discard"))),
       g.rice ? h("div", { class: "pile" }, card("Carta di riso", { small: true, label: String(g.rice) }), h("small", {}, t("rice"))) : null,
