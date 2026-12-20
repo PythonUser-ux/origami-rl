@@ -70,6 +70,7 @@ export interface Bot {
   kind: "random" | "greedy" | "ai";
   ai?: string;          // the AI's id (kind "ai")
   name: string;
+  color?: string;       // its colour (the demo's AI: blue); none: BOT_COLOR
 }
 
 export interface Config {
@@ -316,7 +317,8 @@ async function solo(deps: Deps, body: Record<string, any>) {
     room.people[me.pub] = me;
     room.owner = me.pub;
     room.config = { families, characters, objectives: false,
-      bots: [{ kind: "ai", ai: chosen.id, name: "Andrea" }] };   // the demo's AI is called Andrea
+      // the demo's AI is called Andrea, and is blue (cyan if you are blue)
+      bots: [{ kind: "ai", ai: chosen.id, name: "Andrea", color: color === "#3b82f6" ? "#06b6d4" : "#3b82f6" }] };
     await start(deps, room);   // (it checks that this AI plays this game)
     return { room: id, token: me.token, view: view(room, me, now, []) };
   });
@@ -602,7 +604,7 @@ async function start(deps: Deps, room: Room): Promise<void> {
   Object.assign(room, {
     variant, phase: "playing", seed: randomBytes(4).readUInt32LE() >>> 1, log: [], peeks: {}, frames: {}, undo: null,
     seats: [...humans.map((p): Seat => ({ kind: "human", pub: p.pub, name: p.name })),
-      ...room.config.bots.map((b): Seat => ({ kind: b.kind, ai: b.ai, name: b.name,
+      ...room.config.bots.map((b): Seat => ({ kind: b.kind, ai: b.ai, name: b.name, ...(b.color ? { color: b.color } : {}),
         aiName: b.kind === "ai" ? catalog.find((a) => a.id === b.ai)?.name : undefined }))],
   });
   const s = newGame(room.seed, variant, players);

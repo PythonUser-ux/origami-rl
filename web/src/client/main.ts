@@ -1380,7 +1380,11 @@ function question(d: Any, g: Any): string {
   const fam = d.family ? familyMarker(d.family) : "";   // shown as the family's symbol
   switch (d.kind) {
     case "main": return t("ask_main");
-    case "draw": return d.exact ? t("ask_draw_exact", { budget: d.budget }) : t("ask_draw", { budget: d.budget });   // exact: Ragno
+    case "draw":
+      if (d.exact) return t("ask_draw_exact", { budget: d.budget });   // exact: Ragno
+      // on a phone an ordinary draw needs no words (the Draw Line glows); a card's draw keeps
+      // them, followed by which card it is (Calamaro...)
+      return d.cause || deskLayout() ? t("ask_draw", { budget: d.budget }) : "";
     case "choose_play": {
       const what = d.card ? d.card : d.family ? t("an_family_origami", { family: fam }) : t("an_origami");
       let extra = d.cost !== null ? t("cost_extra", { n: d.cost }) : "";

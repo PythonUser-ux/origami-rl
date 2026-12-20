@@ -252,6 +252,7 @@ test("Play against the AI: a private room, the showcase AI seated, the game star
   assert.equal(second.view.you.name, "Guest");
   assert.deepEqual(first.view.seats.map((s: any) => [s.kind, s.ai ?? null]), [["human", null], ["ai", SOLO_AI]]);
   assert.equal(first.view.seats[1].name, "Andrea", "the demo's AI is called Andrea");
+  assert.equal(first.view.seats[1].color, "#3b82f6", "...and is blue");
   // in the demo, names stay: no renaming yourself or the AI
   await fails(handle(deps, first.room, { op: "rename", token: first.token, seat: 1, name: "Bot" }), "not_allowed");
   await fails(handle(deps, first.room, { op: "rename", token: first.token, seat: 0, name: "Me" }), "not_allowed");

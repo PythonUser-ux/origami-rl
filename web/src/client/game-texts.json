@@ -1,6 +1,6 @@
 {
  "en": {
-  "ask_main": "Your turn: what do you do?",
+  "ask_main": "Your turn!",
   "ask_draw": "Drawing: you may take cards worth up to {budget} more folds.",
   "an_origami": "an origami",
   "discount_extra": ", paying up to {n} folds less",
@@ -83,7 +83,7 @@
   "ask_discard_then_draw": "Discard a card, then draw {n}."
  },
  "it": {
-  "ask_main": "Tocca a te: cosa fai?",
+  "ask_main": "Tocca a te!",
   "ask_draw": "Peschi: puoi prendere carte per altre {budget} pieghe al massimo.",
   "an_origami": "un origami",
   "discount_extra": ", pagando fino a {n} pieghe in meno",

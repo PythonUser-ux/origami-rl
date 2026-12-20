@@ -6,10 +6,10 @@
 // Cards that are new in a row (the Draw Line refilling, a card arriving in your hand) also
 // slide in, with the "enter" CSS class.
 
-/** No moving cards: the player switched the animations off (the button at the top), or the
- *  computer asks for less motion. */
-export const reduceMotion = () => !animationsOn()
-  || (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+/** No moving cards: the player switched the animations off (the button at the top). Only that
+ *  switch decides, as in the game window: the system's "reduce motion" (Windows with animation
+ *  effects off, phones with animations removed) used to switch them all off without a word. */
+export const reduceMotion = () => !animationsOn();
 
 // The animations switch, remembered on this device; <body class="no-anim"> stops the CSS ones too.
 let animations = localStorage.getItem("origami.animations") !== "off";

@@ -31,7 +31,7 @@ TEXT = {
         "left": "left",
         "right": "right",
         # questions
-        "ask_main": "Your turn: what do you do?",
+        "ask_main": "Your turn!",
         "ask_draw": "Drawing: you may take cards worth up to {budget} more folds.",
         "a_sea_origami": "a Sea origami",
         "an_origami": "an origami",
@@ -570,7 +570,7 @@ TEXT = {
         "pass": "Passa (non usarlo)",
         "left": "sinistra",
         "right": "destra",
-        "ask_main": "Tocca a te: cosa fai?",
+        "ask_main": "Tocca a te!",
         "ask_draw": "Peschi: puoi prendere carte per altre {budget} pieghe al massimo.",
         "a_sea_origami": "un origami Mare",
         "an_origami": "un origami",

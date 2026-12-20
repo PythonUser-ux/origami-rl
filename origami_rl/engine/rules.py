@@ -885,7 +885,7 @@ def _resolve(state: GameState, action: Action) -> None:
             player.hand.remove(RICE_PAPER)
             state.rice += 1
             _draw_into_hand(state, player, 1)
-            state.pending.append(Decision(WOLF, player=who))
+            state.pending.append(Decision(WOLF, player=who, cause=(who, "Lupo bianco")))
 
     elif d.kind == OBJECTIVE:     # Objectives expansion
         if isinstance(action, ClaimObjective):
@@ -941,7 +941,7 @@ def _finish_draw(state: GameState, who: int, is_action: bool) -> None:
     _refill_draw_line(state)
     player = state.players[who]
     if is_action and visible(player, "lupo_bianco") and RICE_PAPER in player.hand:
-        state.pending.append(Decision(WOLF, player=who))
+        state.pending.append(Decision(WOLF, player=who, cause=(who, "Lupo bianco")))
 
 
 def _start_playing(state: GameState, who: int, card: Card, discount: int = 0,

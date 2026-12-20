@@ -680,7 +680,7 @@ function resolve(s: GameState, a: Action): void {
         removeFirst(p.hand, RICE_PAPER);
         s.rice += 1;
         drawIntoHand(s, p, 1);
-        s.pending.push(decision(WOLF, { player: who }));
+        s.pending.push(decision(WOLF, { player: who, cause: [who, "Lupo bianco"] }));
       }
       break;
     case OBJECTIVE:   // Objectives expansion
@@ -728,7 +728,7 @@ function finishDraw(s: GameState, who: number, isAction: boolean): void {
   refillDrawLine(s);
   const p = s.players[who];
   if (isAction && visible(p, "lupo_bianco") && p.hand.includes(RICE_PAPER)) {
-    s.pending.push(decision(WOLF, { player: who }));
+    s.pending.push(decision(WOLF, { player: who, cause: [who, "Lupo bianco"] }));
   }
 }
 
