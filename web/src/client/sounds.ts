@@ -70,7 +70,8 @@ export function playMove(t: string, byOther: boolean) {
 
 // --- Music while a game is played (as in the game window: sounds.py Sounds.music) -----------
 // These tracks (frontend/origami/music): one chosen at random for each game, then in turn.
-const TRACKS = ["music/andriig-soft-soft-music-507175.mp3", "music/andriig-soft-soft-music-633094.mp3"];
+const TRACKS = ["music/andriig-soft-soft-music-507175.mp3", "music/andriig-soft-soft-music-551410.mp3",
+  "music/andriig-soft-soft-music-568206.mp3", "music/andriig-soft-soft-music-633094.mp3"];
 const MUSIC_VOLUME = 0.35;   // (quiet: the game's own sounds stay clear over it)
 let track: HTMLAudioElement | null = null;
 let fading: number | undefined;
