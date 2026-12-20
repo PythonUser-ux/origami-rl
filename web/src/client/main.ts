@@ -1594,17 +1594,15 @@ function drawSoloChoice() {
   const characterButton = (c: string) => h("button", { type: "button", class: "chip solo-char",
     disabled: "", "aria-disabled": "true" }, c);
   const objectivesSwitch = h("label", { class: "solo-lock" },
-    h("span", { class: "switch off", "aria-hidden": "true" }, h("span", { class: "knob" })),
+    h("span", { class: "toggle", "aria-hidden": "true" }, h("span", { class: "knob" })),
     h("span", {}, "🔒 " + t("objectives_title")));
-  const hint = fams.length < 2 ? t("solo_pick_families") : ready ? "" : t("solo_no_ai");
+  const hint = fams.length < 2 || ready ? "" : t("solo_no_ai");   // only when no AI knows the pair
   app.replaceChildren(h("div", { class: "lobby solo-choose" },
-    h("h2", {}, t("solo_choose_title")),
     h("p", { class: "muted" }, t("solo_choose_families")),
     h("div", { class: "solo-fams" }, ...FAMILIES.map(familyButton)),
-    h("p", { class: "muted" }, t("solo_characters_locked")),
     h("div", { class: "chips solo-chars locked" }, ...CHARACTERS.map(characterButton)),
     h("div", { class: "solo-locks" }, objectivesSwitch),
-    h("p", { class: "muted" }, t("solo_objectives_locked")),
+    h("p", { class: "muted center" }, t("solo_locked")),
     h("button", { class: "btn primary solo-play", type: "button", disabled: ready ? null : "",
       onclick: () => startSolo({ families: fams, characters: chars }) }, t("solo_play")),
     hint ? h("p", { class: "muted center" }, hint) : null));
