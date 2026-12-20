@@ -33,3 +33,7 @@ node_modules/
 assets/music/
 # the window's music / animations switches
 .window_prefs.json
+# the game's icon: the bee of a card (tools/make_icon.py makes it)
+assets/icon/
+# the shortcut that starts the game (made on this computer, with its paths)
+Origami.lnk

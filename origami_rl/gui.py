@@ -52,6 +52,30 @@ from origami_rl.gui_table import (  # noqa: F401
 # --- Refresh: restart the program with the newest code, keeping your choices ------------
 
 PROJECT = Path(__file__).resolve().parents[1]
+ICON_FILE = PROJECT / "assets" / "icon" / "bee.png"   # made by tools/make_icon.py (not in git)
+
+
+def own_taskbar_button() -> None:
+    """On Windows: the game gets its own taskbar button, with its own icon (without this,
+    Windows shows the game under Python, with Python's icon). Before the window opens."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Origami.Game")
+        except (AttributeError, OSError):
+            pass
+
+
+def set_window_icon() -> None:
+    """The bee of the Ape card as the window's icon (top-left corner, Alt+Tab, taskbar).
+    No icon file: the usual icon."""
+    if ICON_FILE.exists():
+        try:
+            pygame.display.set_icon(pygame.image.load(str(ICON_FILE)))
+        except pygame.error:
+            pass
+
+
 RESTORE_FILE = PROJECT / ".refresh_state.json"   # written just before a refresh, then deleted
 
 
@@ -200,6 +224,7 @@ def main() -> None:
 
     # Tell Windows we handle screen scaling ourselves, so the picture stays sharp.
     os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2")
+    own_taskbar_button()
     pygame.init()
     window_size = tuple(restored["window"]) if restored else starting_window_size()
     fullscreen = restored.get("fullscreen", True) if restored else not args.windowed
@@ -216,6 +241,7 @@ def main() -> None:
 
     show_window(fullscreen)
     pygame.display.set_caption("Origami")
+    set_window_icon()
     clock = pygame.time.Clock()
     canvas = pygame.Surface((WIDTH, HEIGHT))
     wide = pygame.Surface((WIDTH, HEIGHT))   # the game's canvas, as wide as the window
