@@ -892,11 +892,13 @@ function renderGame() {
   const kind = d?.kind;
   let drawX: Any = null;   // the Draw action: click the deck
   placeAt = new Map();      // where the new card can go: a glowing slot by that collection
+  specialAt = new Map();    // collections whose top card's special action you can use now
   for (const x of legal) {
     const a = x.a;
     const name = a.card?.name;
     if (a.t === "StartDraw") drawX = x;
     else if (a.t === "Place" && mine) placeAt.set(a.collection, x);
+    else if (a.t === "UseSpecial" && mine) specialAt.set(a.source, x);   // its card glows (no button)
     else if (!name) panel.push(x);
     else if (a.t === "Take" && ["draw", "take", "take_or_play"].includes(kind) && g.line.includes(name)) add(onLine, name, x);
     else if (a.t === "PlayCard" && kind === "choose_play" && d.source === "line" && g.line.includes(name)) add(onLine, name, x);
@@ -975,8 +977,8 @@ function renderGame() {
     return;
   }
   // the demo on a phone: no top bar, the whole screen is the game
-  const bar = ROOM.startsWith("solo-") ? null : topBar(true);
-  app.replaceChildren(h("div", { class: "screen game" }, bar, opponents, table, told, prompt, hand, myBox, admin, log,
+  const bar = topBar(true);   // (the demo too: sound, music, animations, leave)
+  app.replaceChildren(h("div", { class: "screen game" }, bar, opponents, table, told, prompt, myBox, hand, admin, log,
     replaying ? null : peekBox(g)));
 }
 
@@ -1022,7 +1024,8 @@ function deskPlayer(i: number, g: Any, me = false, wide = false) {
   box.querySelector(".stacks")?.replaceWith(h("div", { class: "rows" },
     ...g.players[i].collections.map((col: string[], k: number) => h("div", { class: "crow" },
       // no zoom on the table look: the card under the mouse shows big in the panel
-      ...col.map((c: string) => card(c, { onClick: () => {} })),
+      ...col.map((c: string, j: number) => card(c, { onClick: () => {},
+        ...(me && j === col.length - 1 ? special(k) ?? {} : {}) })),
       me ? placeSlot(k) : null))));
   if (wide && !me) {   // the opponent's hand, face down, under the name
     box.querySelector(".name")?.append(h("div", { class: "backs", "aria-hidden": "true" },
@@ -1151,8 +1154,8 @@ function planMove(seat: number, a: Any, nextLine?: string[]) {
   const inPlay = () => q(".inplay .card");
   const collection = (k: number) => () => {
     const box = `.player[data-seat="${seat}"]`;
-    const top = [...document.querySelectorAll(`${box} .rows .crow:nth-child(${k + 1}) .card`)].pop();
-    return top ?? q(`${box} .stacks .stack:nth-child(${k + 1}) .card`)
+    const top = [...document.querySelectorAll(`${box} .rows .crow:nth-child(${k + 1}) .card, ${box} .stacks .stack:nth-child(${k + 1}) .card`)].pop();
+    return top
       ?? q(`${box} .rows .crow:nth-child(${k + 1})`) ?? q(`${box} .stacks .stack:nth-child(${k + 1})`) ?? seatBox();
   };
   const image = name ? cardUrl(name) : null;
@@ -1195,6 +1198,13 @@ function handCount(p: Any) {
 
 /** Your collections that can take the new card (Place), set by renderGame: collection -> action. */
 let placeAt = new Map<number, Any>();
+/** Your collections whose top card's special action can be used now (set by renderGame):
+ *  collection -> action. That card glows; a click on it uses it (as in the game window). */
+let specialAt = new Map<number, Any>();
+const special = (k: number) => {
+  const x = specialAt.get(k);
+  return x ? { hot: true, onClick: (e?: Event) => { e?.stopPropagation?.(); choose(x.n); } } : null;
+};
 
 /** As in the local game: an empty glowing slot beside the collection; click it to put the card there. */
 function placeSlot(k: number) {
@@ -1210,9 +1220,11 @@ function playerBox(i: number, g: Any, me = false) {
   const turn = g.decider === i && (view.phase !== "over" || !!replaying);
   const canRename = !SOLO && (i === view.me || seat.kind !== "human");   // (the demo: names stay)
   // phone: a tap on the collections (and only there) opens them big
-  const stack = (col: string[], k: number) => h("div", { class: "stack", onclick: () => inspect(i) },
-    col.length ? card(col[col.length - 1], { small: !me, label: String(col.length), onClick: () => inspect(i) })
-      : h("div", { class: `empty${me ? "" : " small"}` }),
+  // every card of the collection, overlapping: each shows its top strip, the top one whole
+  const stack = (col: string[], k: number) => h("div", { class: `stack${me ? "" : " small"}`, onclick: () => inspect(i) },
+    ...(col.length ? col.map((c, j) => card(c, { small: !me, onClick: () => inspect(i),
+      ...(me && j === col.length - 1 ? special(k) ?? {} : {}) }))
+      : [h("div", { class: `empty${me ? "" : " small"}` })]),
     me ? placeSlot(k) : null);
   return h("div", {
     class: `player${turn ? " turn" : ""}${me ? " me" : ""}${g.winners?.includes(i) ? " winner" : ""}${seat.online ? "" : " away"}`,
