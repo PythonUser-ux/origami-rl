@@ -1183,3 +1183,28 @@ def test_general_ais_are_listed_for_any_deck(screen, tmp_path, monkeypatch):
     assert not can_play(page.game_settings.conditions(), metas[1])
     assert can_play(Conditions(pair, 2), metas[1])
     page.draw((0, 0))                              # its row, with the "not practised" mark
+
+
+def test_an_others_card_that_hits_you_without_asking_leaves_a_notice():
+    """Colomba, Leprecauno, Renna (and Volpe artica choosing you) change your cards without a
+    question: a notice says so, in the side panel, until your next move (as on the web page)."""
+    from origami_rl.gui_controller import Controller
+    from origami_rl.i18n import set_language
+    set_language("en")
+    for seed in range(200):
+        game, rng = Controller("families:sky=1,legendary=1,polar=1", seed, "random", num_players=3), \
+            random.Random(seed)
+        for _ in range(600):
+            if game.over:
+                break
+            if game.notices:
+                notice = game.notices[-1]
+                assert any(c in notice for c in ("Colomba", "Leprecauno", "Renna", "Volpe artica")), notice
+                game.choose(rng.choice(game.legal()))
+                assert game.notices == [], "read: gone with your next move"
+                return
+            if game.waiting_for_you():
+                game.choose(rng.choice(game.legal()))
+            elif not game.advance_one():
+                game.choose(rng.choice(game.legal()))
+    raise AssertionError("no game had another player's Colomba, Leprecauno or Renna")

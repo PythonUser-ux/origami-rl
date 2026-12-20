@@ -742,6 +742,19 @@ class Screen:
             self.targets.append(Target(rect, None, None, on_click=on_click))
             y += 36
 
+        # What another player's card did to you without asking (Colomba took one of your
+        # cards...): a yellow-edged box under the choices, until your next move
+        notices = getattr(game, "notices", [])
+        if notices:
+            width = self.width - x - 20
+            lines = [line for notice in notices for line in self.wrap(notice, width - 18, self.small)]
+            box = pygame.Rect(x, y + 6, width, 20 * len(lines) + 12)
+            pygame.draw.rect(self.surface, (60, 62, 34), box, border_radius=6)
+            pygame.draw.rect(self.surface, GLOW, (x, box.y, 4, box.height), border_radius=2)
+            for i, line in enumerate(lines):
+                self.text(line, (x + 12, box.y + 6 + 20 * i), self.small)
+            y = box.bottom + 4
+
         # Objectives expansion: the list sits just above the log
         objectives_y = self._objectives(game, x, log_y)
 

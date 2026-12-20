@@ -358,3 +358,29 @@ test("a Draw Line card clicked on your turn: Draw and Take in one request", asyn
   assert.equal(v.log.find((e: any) => e.n > n && e.a.t === "Take").a.card.name, fits[0]);
   assert.ok(v.game.players[v.me].hand.length >= before + 1 || v.game.decider !== v.me);
 });
+
+// What another player's card did to you without asking (Colomba, Leprecauno, Renna, Volpe artica):
+// the server marks those moves (fx: the card, to: the chosen player) so the others can be told.
+test("the cards that hit the others without asking are marked in the log", async () => {
+  const seen = new Set<string>();
+  for (let game = 0; game < 40 && seen.size < 3; game++) {
+    const { deps } = memoryDeps();
+    const call = (body: object) => handle(deps, "main", body) as Promise<any>;
+    const me = await call({ op: "join", name: "Andrea", admin: true, pattern: "01258" });
+    await call({ op: "config", token: me.token, config: { families: { sky: 1, legendary: 1, polar: 1 },
+      bots: [{ kind: "random", name: "Dado" }, { kind: "random", name: "Golo" }] } });
+    let v = await call({ op: "start", token: me.token });
+    for (let moves = 0; moves < 400 && v.phase === "playing"; moves++) {
+      if (v.game.peek?.target === null) { v = await call({ op: "look", token: me.token, target: 1 }); continue; }
+      if (v.game.peek) { v = await call({ op: "close_look", token: me.token }); continue; }
+      if (!v.game.legal.length) { v = await call({ op: "view", token: me.token }); continue; }
+      v = await call({ op: "act", token: me.token, action: v.game.legal[(moves * 7919 + game) % v.game.legal.length].n });
+    }
+    const room = JSON.parse(JSON.stringify(await deps.load("main"))).room as Room;
+    for (const e of room.log) if (e.a.fx) {
+      seen.add(e.a.fx);
+      if (e.a.fx === "Volpe artica") assert.ok(Number.isInteger(e.a.to), "Volpe artica: whom it chose");
+    }
+  }
+  assert.ok(["Colomba", "Leprecauno", "Renna"].some((c) => seen.has(c)), `marked: ${[...seen].join(", ")}`);
+});

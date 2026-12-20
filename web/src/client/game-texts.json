@@ -1,7 +1,7 @@
 {
  "en": {
   "ask_main": "Your turn!",
-  "ask_draw": "Drawing: you may take cards worth up to {budget} more folds.",
+  "ask_draw": "You may take cards worth up to {budget} more folds.",
   "an_origami": "an origami",
   "discount_extra": ", paying up to {n} folds less",
   "ask_choose": "Effect: play {what}{extra}?",
@@ -84,7 +84,7 @@
  },
  "it": {
   "ask_main": "Tocca a te!",
-  "ask_draw": "Peschi: puoi prendere carte per altre {budget} pieghe al massimo.",
+  "ask_draw": "Puoi prendere carte per altre {budget} pieghe al massimo.",
   "an_origami": "un origami",
   "discount_extra": ", pagando fino a {n} pieghe in meno",
   "ask_choose": "Effetto: giochi {what}{extra}?",

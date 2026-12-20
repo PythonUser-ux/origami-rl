@@ -40,9 +40,20 @@ let planned: Flight[] = [];
 /** Note a card that is about to move (call it BEFORE the page is redrawn). */
 export function plan(from: Element | null, image: string | null, to: () => Element | null) {
   if (!from || reduceMotion()) return;
-  const rect = from.getBoundingClientRect();
+  const rect = cardSized(from);
   if (!rect.width) return;
   planned.push({ from: rect, image, to });
+}
+
+/** Where a card is, or would be, on this element: the element itself if it is a card; else a
+ *  card of the table's size in its middle (a player's area, a hand count...: a card there must
+ *  not be stretched to the whole area, its picture cropped). */
+function cardSized(el: Element): DOMRect {
+  const rect = el.getBoundingClientRect();
+  if (el.matches(".card, .bk")) return rect;
+  const ref = document.querySelector(".line .card")?.getBoundingClientRect();
+  const w = ref?.width || 70, hgt = ref?.height || 98;
+  return new DOMRect(rect.left + rect.width / 2 - w / 2, rect.top + rect.height / 2 - hgt / 2, w, hgt);
 }
 
 /** Fly the planned cards (call it AFTER the redraw). */
@@ -64,8 +75,14 @@ export function fly() {
     wait += step;
     const target = f.to();
     if (!target) continue;
-    const to = target.getBoundingClientRect();
-    if (!to.width) continue;
+    if (!target.getBoundingClientRect().width) continue;
+    const to = cardSized(target);
+    // the card where it lands (the discard pile's top, your hand's new card...) shows up only
+    // when the flying copy gets there, not before
+    if (target.matches(".card") && target instanceof HTMLElement) {
+      target.style.visibility = "hidden";
+      window.setTimeout(() => { target.style.visibility = ""; }, delay + FLY_MS);
+    }
     // the flying copy is as big as the card was; it shrinks or grows to the landing spot
     const w = f.from.width, hgt = f.from.height;
     const ghost = document.createElement("div");
@@ -80,7 +97,7 @@ export function fly() {
     }
     document.body.append(ghost);
     // aim at the middle of the landing spot, at the size of a card there (at most the spot's size)
-    const scale = Math.min(1.2, Math.max(0.35, Math.min(to.width / w, to.height / hgt)));
+    const scale = Math.min(2.5, Math.max(0.35, Math.min(to.width / w, to.height / hgt)));   // (both card-sized)
     const dx = to.left + to.width / 2 - (f.from.left + w / 2);
     const dy = to.top + to.height / 2 - (f.from.top + hgt / 2);
     const lift = Math.min(60, Math.hypot(dx, dy) / 4);   // a small arc: up a little in the middle

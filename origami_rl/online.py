@@ -217,6 +217,7 @@ class OnlineGame:
         self._lines: list[str] = []
         self._logged = -1                  # the last log entry written in the moves list
         self.frames: list = []             # other moves still to show, one at a time
+        self._notices: list[str] = []      # what others' cards did to you (see notices)
         self.applied = False               # is the newest view on the table?
         self.sending = False               # a move sent, its answer not back yet
         self.then_take = None              # after a Draw sent: the card to take (DrawTake)
@@ -292,6 +293,7 @@ class OnlineGame:
     # --- your choices: sent to the server ----------------------------------------------
 
     def choose(self, action) -> None:
+        self._notices = []   # read: you are moving on
         if isinstance(action, DrawTake) and action.card is not None:
             # one click on a Draw Line card: the server draws AND takes it in one request
             # (with Nobile giallo: no card replaced), so the table never shows the step between
@@ -441,9 +443,26 @@ class OnlineGame:
         self._lines.append(f"{name}: {as_opponent(text) if mover != YOU else text}")
         del self._lines[:-200]
 
+    @property
+    def notices(self) -> list[str]:
+        """What another player's card did to you without asking (Colomba...): until your
+        next move. The server marks those moves: fx (the card), to (the player it chose)."""
+        return list(self._notices)
+
+    def _note(self, frame: dict) -> None:
+        a, server_seat = frame.get("a") or {}, frame.get("seat")
+        fx = a.get("fx")
+        if not fx or server_seat == self.me or (fx == "Volpe artica" and a.get("to") != self.me):
+            return
+        key = {"Colomba": "fx_colomba", "Leprecauno": "fx_leprecauno", "Renna": "fx_renna",
+               "Volpe artica": "fx_volpe_artica"}.get(fx)
+        if key is not None:
+            self._notices = (self._notices + [t(key, name=self.name(self.seat(server_seat)))])[-3:]
+
     def _apply_frame(self, frame: dict) -> None:
         """The public table right after one move."""
         self._line(frame)
+        self._note(frame)
         snap, s = frame["snap"], self.state
         before = self._public()
         s.draw_line = [card(c) for c in snap["l"]]

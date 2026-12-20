@@ -86,8 +86,26 @@ function absorb(v: Any) {
   if (!replaying && !dealing && queue.length) nextMove();
 }
 
+/** What another player's card did to you without asking (Colomba took one of your cards...):
+ *  kept on screen until your next move. */
+let notices: string[] = [];
+function noticeOf(f: Any): string | null {
+  const fx = f.a?.fx, me = view?.me ?? -1;
+  if (!fx || me < 0 || f.seat === me) return null;
+  const name = view.seats[f.seat]?.name ?? "";
+  switch (fx) {
+    case "Colomba": return t("fx_colomba", { name });
+    case "Leprecauno": return t("fx_leprecauno", { name });
+    case "Renna": return t("fx_renna", { name });
+    case "Volpe artica": return f.a.to === me ? t("fx_volpe_artica", { name }) : null;
+  }
+  return null;
+}
+
 function nextMove() {
   replaying = queue.shift() ?? null;
+  const notice = replaying ? noticeOf(replaying) : null;
+  if (notice) notices = [...notices, notice].slice(-3);
   if (replaying) { playMove(replaying.a.t, true); planMove(replaying.seat, replaying.a, replaying.snap?.l); }
   clearTimeout(timer);
   render(true);   // (this starts the move's flights: busyMs() then knows how long they take)
@@ -226,6 +244,7 @@ async function refresh() {
 async function act(body: object) {
   if (busy) return;
   busy = true;
+  notices = [];   // read: you are moving on
   try {
     view = nameSeats(await roomCall(body));
   } catch (err) {
@@ -926,6 +945,7 @@ function renderGame() {
   const hand = me >= 0 ? h("section", { class: "hand" }, ...(g.players[me].hand ?? []).map((c: string, i: number) =>
     card(c, { hot: onHand.has(c), onClick: hot(onHand, c), enter: newInHand.has(i) }))) : null;
 
+  const told = notices.length && !over ? h("section", { class: "notices" }, ...notices.map((n) => h("p", {}, "⚠ " + n))) : null;
   const prompt = replaying ? replayBox(g) : over ? finalRanking() : h("section", { class: `prompt${mine ? " mine" : ""}` },
     h("p", {}, ...(mine ? rich(question(d, g) + causeText(d), familyName) : [t("waiting_for", { name: view.seats[g.decider]?.name ?? "" })])),
     me < 0 ? h("small", { class: "muted" }, t("watching")) : null,
@@ -949,13 +969,13 @@ function renderGame() {
     app.replaceChildren(h("div", { class: "screen game desk" }, topBar(true),
       h("div", { class: "desk-grid" },
         h("div", { class: "felt" }, opponents, table, myBox, hand),
-        h("aside", { class: "side" }, prompt, lastTurns(g), showArea, objectivesBox(g), admin, log)),
+        h("aside", { class: "side" }, told, prompt, lastTurns(g), showArea, objectivesBox(g), admin, log)),
       replaying ? null : peekBox(g)));
     return;
   }
   // the demo on a phone: no top bar, the whole screen is the game
   const bar = ROOM.startsWith("solo-") ? null : topBar(true);
-  app.replaceChildren(h("div", { class: "screen game" }, bar, opponents, table, prompt, hand, myBox, admin, log,
+  app.replaceChildren(h("div", { class: "screen game" }, bar, opponents, table, told, prompt, hand, myBox, admin, log,
     replaying ? null : peekBox(g)));
 }
 
@@ -1116,13 +1136,24 @@ function planMove(seat: number, a: Any, nextLine?: string[]) {
   const name: string | undefined = a.card?.name;
   const isMe = seat === view.me;
   const seatBox = () => q(`.player[data-seat="${seat}"]`);
+  // another player's hand: their face-down cards (the table look), or their card count (phone)
+  const theirHand = () => q(`.player[data-seat="${seat}"] .backs .bk:last-child`)
+    ?? q(`.player[data-seat="${seat}"] .hand-count`) ?? seatBox();
   const toHand = (n?: string) => () => (n && cardIn(".hand", n)) || q(".hand .card:last-child") || q(".hand") || seatBox();
-  const toMine = isMe ? toHand(name) : seatBox;        // into your hand, or to that player
+  const toMine = isMe ? toHand(name) : theirHand;     // into your hand, or into that player's
   const toDiscard = () => q('[data-zone="discard"] .card') ?? q('[data-zone="discard"]');
   const lineNow = [...document.querySelectorAll(".line .card")].map((el) => el.getAttribute("aria-label") ?? "");
   // did this card leave the Draw Line? (for a replayed move we know the line after it)
   const fromLine = name !== undefined && count(lineNow, name) > 0 && (nextLine ? count(nextLine, name) < count(lineNow, name) : true);
-  const fromHand = () => (isMe && name ? cardIn(".hand", name) : null) ?? seatBox();
+  const fromHand = () => (isMe && name ? cardIn(".hand", name) : null) ?? (isMe ? seatBox() : theirHand());
+  // a played card goes to "In play" first (paid there), then onto a collection (Place)
+  const inPlay = () => q(".inplay .card");
+  const collection = (k: number) => () => {
+    const box = `.player[data-seat="${seat}"]`;
+    const top = [...document.querySelectorAll(`${box} .rows .crow:nth-child(${k + 1}) .card`)].pop();
+    return top ?? q(`${box} .stacks .stack:nth-child(${k + 1}) .card`)
+      ?? q(`${box} .rows .crow:nth-child(${k + 1})`) ?? q(`${box} .stacks .stack:nth-child(${k + 1})`) ?? seatBox();
+  };
   const image = name ? cardUrl(name) : null;
   switch (a.t) {
     case "Take":
@@ -1132,7 +1163,7 @@ function planMove(seat: number, a: Any, nextLine?: string[]) {
       return plan(top, top?.querySelector("img")?.getAttribute("src") ?? null, toMine);
     }
     case "FishDraw":
-      return plan(q('[data-zone="deck"] .card'), null, isMe ? toHand() : seatBox);
+      return plan(q('[data-zone="deck"] .card'), null, isMe ? toHand() : theirHand);
     case "Discard":
     case "Pay": {
       const pool = a.t === "Discard" && name ? cardIn(".pool", name) : null;
@@ -1140,7 +1171,12 @@ function planMove(seat: number, a: Any, nextLine?: string[]) {
       return plan(src, image, toDiscard);
     }
     case "PlayCard":
-      return plan((fromLine && !(isMe && cardIn(".hand", name!)) ? cardIn(".line", name!) : null) ?? fromHand(), image, seatBox);
+      return plan((fromLine && !(isMe && cardIn(".hand", name!)) ? cardIn(".line", name!) : null) ?? fromHand(), image,
+        () => inPlay() ?? collection(0)());
+    case "Place": {
+      const from = inPlay();
+      return plan(from, from?.querySelector("img")?.getAttribute("src") ?? null, collection(a.collection));
+    }
   }
 }
 

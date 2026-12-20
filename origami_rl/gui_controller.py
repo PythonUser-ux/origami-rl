@@ -12,7 +12,7 @@ import numpy as np
 
 from origami_rl.engine.cards import ALL_CARDS, RICE_PAPER, Card, deck_contents
 from origami_rl.engine.rules import (
-    Action, Pass, Pay, apply_action, payment_range, legal_actions, start_tracking,
+    Action, ChoosePlayer, Pass, Pay, UseEffect, apply_action, payment_range, legal_actions, start_tracking,
 )
 from origami_rl.engine.state import PAY, GameState, new_game
 from origami_rl.env.actions import ActionTable
@@ -94,10 +94,40 @@ class Controller:
         # them in the language in use now.
         # Player names go in as tags (_tag), filled in when the log is read: a name changed
         # later shows in the lines already written too.
+        self._notices: list[dict] = []   # see notices
         self._log: list[dict] = [in_every_language(
             lambda: t("new_game", seed=seed) + " " + (
                 t("you_start") if self.state.starting_player == YOU
                 else t("player_starts", name=self._tag(self.state.starting_player))))]
+
+    @property
+    def notices(self) -> list[str]:
+        """What another player's card did to you without asking (Colomba took one of your
+        cards...), in the language in use: shown until your next move."""
+        language = get_language()
+        return [_NAME_TAG.sub(lambda m: self.name(int(m.group(1))), line[language])
+                for line in self._notices]
+
+    def _notice(self, action: Action, who: int) -> None:
+        """Before a move of another player: if it sets off one of these cards' effects,
+        keep a notice for you (as the website: web/src/client/main.ts noticeOf)."""
+        if who == YOU:
+            return
+        top = self.state.pending[-1] if self.state.pending else None
+        if isinstance(action, UseEffect) and top is not None and top.card is not None:
+            fx = top.card.name
+        elif isinstance(action, ChoosePlayer):
+            cause = (top.cause if top is not None and top.cause else None) or self.state.cause
+            fx = cause[1] if cause else None
+            if (who + action.offset) % self.state.num_players != YOU:
+                return              # (Volpe artica chose somebody else)
+        else:
+            return
+        key = {"Colomba": "fx_colomba", "Leprecauno": "fx_leprecauno", "Renna": "fx_renna",
+               "Volpe artica": "fx_volpe_artica"}.get(fx)
+        if key is not None:
+            self._notices.append(in_every_language(lambda: t(key, name=self._tag(who))))
+            del self._notices[:-3]
 
     @staticmethod
     def _tag(seat: int) -> str:
@@ -154,6 +184,7 @@ class Controller:
             text = describe_action(action, self.state)
             return f"{self._tag(who)}: {as_opponent(text) if who != YOU else text}"
         self._log.append(in_every_language(line))
+        self._notice(action, who)
         before = self._hidden()
         apply_action(self.state, action)
         private = who == YOU and self._hidden() == before and not self.state.game_over
@@ -216,6 +247,7 @@ class Controller:
 
     def choose(self, action: Action) -> None:
         """You picked an action (must be legal)."""
+        self._notices.clear()   # read: you are moving on
         saved = (self._copy_state(), list(self._log))
         if self._apply(action, YOU):
             self.undo_stack.append(saved)

@@ -104,7 +104,8 @@ export interface Room {
   seed: number;
   game: SavedGame | null;
   dice: number[] | null;       // the Random players' generator, between requests
-  log: { n: number; seat: number; at?: number; a: Action | { t: "Look"; target: number } | { t: "Undo" } }[];
+  log: { n: number; seat: number; at?: number; a: (Action | { t: "Look"; target: number } | { t: "Undo" })
+    & { fx?: string; to?: number } }[];   // fx: the card whose effect this move set off; to: the player it chose
   // Undo: the game before each choice of this seat in this turn. Emptied as soon as
   // something hidden comes out (deck, another hand) or anybody else moves.
   undo?: { seat: number; saves: SavedGame[] } | null;   // at: when (ms since 1970)
@@ -625,8 +626,13 @@ function hidden(s: GameState, seat: number): string {
 }
 
 function move(room: Room, s: GameState, seat: number, a: Action, at: number): void {
+  // which card's effect this move sets off (Use the effect; Volpe artica's chosen player), so the
+  // others can be told what it did to them (Colomba took one of your cards...)
+  const top = s.pending[s.pending.length - 1];
+  const fx = a.t === "UseEffect" ? top?.card?.name : a.t === "ChoosePlayer" ? (top?.cause ?? s.cause)?.[1] : undefined;
+  const to = a.t === "ChoosePlayer" ? (seat + a.offset) % s.players.length : undefined;
   applyAction(s, a);
-  record(room, s, seat, a, at);
+  record(room, s, seat, fx ? { ...a, fx, ...(to === undefined ? {} : { to }) } : a, at);
   if (s.lookRequest !== null) {           // a Butterfly: its player may look at a hand
     const who = s.lookRequest;
     s.lookRequest = null;
