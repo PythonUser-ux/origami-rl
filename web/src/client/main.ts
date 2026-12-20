@@ -28,6 +28,7 @@ const FAMILIES = ["sea", "farm", "sky", "savannah", "lawn", "dinosaurs", "exotic
 const CHARACTERS = ["Ninja", "Attore", "Geisha", "Monaco", "Lottatore di sumo", "Nobile",
   "Musicista", "Pescatore", "Samurai", "Mercante"];
 const ROOM = /^#\/partita\/([\w-]{1,32})/.exec(location.hash)?.[1] ?? "main";
+const SOLO = ROOM.startsWith("solo-");   // a demo game against the AI (server: SOLO_PREFIX)
 
 type Any = any;  // the server's answers are plain JSON
 
@@ -573,7 +574,8 @@ function chatBox() {
 
 function renderLobby() {
   const you = view.you;
-  const name = h("input", { value: you.name, maxlength: 20, "aria-label": t("your_name") }) as HTMLInputElement;
+  const name = h("input", { value: you.name, maxlength: 20, "aria-label": t("your_name"),
+    disabled: SOLO ? "" : null }) as HTMLInputElement;   // (the demo: names stay)
   const saveName = () => { if (name.value.trim() && name.value.trim() !== you.name) {
     profile.name = name.value.trim(); saveProfile(); act({ op: "profile", name: profile.name }); } };
   name.addEventListener("change", saveName);
@@ -928,8 +930,7 @@ function renderGame() {
     h("p", {}, ...(mine ? rich(question(d, g) + causeText(d), familyName) : [t("waiting_for", { name: view.seats[g.decider]?.name ?? "" })])),
     me < 0 ? h("small", { class: "muted" }, t("watching")) : null,
     mine ? h("div", { class: "actions" }, ...panel.map((x) => actionButton(x, g)),
-      g.canUndo ? h("button", { type: "button", class: "btn act undo", onclick: () => act({ op: "undo" }) }, t("undo")) : null) : null,
-    mine && (onHand.size || onLine.size || onPool.size || placeAt.size || g.line.some(quick)) ? h("small", { class: "muted" }, t("tap_glowing")) : null);
+      g.canUndo ? h("button", { type: "button", class: "btn act undo", onclick: () => act({ op: "undo" }) }, t("undo")) : null) : null);
 
   const admin = view.you.admin && view.phase === "playing" && !replaying ? h("section", { class: "admin-bar" },
     ...view.seats.map((s: Any, i: number) => s.kind === "human" && !s.online
@@ -987,7 +988,8 @@ let hovered = "";
 document.addEventListener("mouseover", (e) => {
   if (!document.body.classList.contains("desk")) return;
   const img = (e.target as Element).closest?.(".card")?.querySelector("img");
-  const src = img?.getAttribute("src") ?? "";
+  // the deal's cards are not shown there (the deal is a sheet of its own, over the table)
+  const src = (e.target as Element).closest?.(".overlay.deal") ? "" : img?.getAttribute("src") ?? "";
   if (src === hovered || (!src && (e.target as Element).closest?.(".show-area"))) return;
   hovered = src;
   showArea.replaceChildren(...(src ? [h("img", { src, alt: "" })] : []));
@@ -1169,7 +1171,7 @@ function playerBox(i: number, g: Any, me = false) {
   const p = g.players[i];
   const seat = view.seats[i];
   const turn = g.decider === i && (view.phase !== "over" || !!replaying);
-  const canRename = i === view.me || seat.kind !== "human";
+  const canRename = !SOLO && (i === view.me || seat.kind !== "human");   // (the demo: names stay)
   // phone: a tap on the collections (and only there) opens them big
   const stack = (col: string[], k: number) => h("div", { class: "stack", onclick: () => inspect(i) },
     col.length ? card(col[col.length - 1], { small: !me, label: String(col.length), onClick: () => inspect(i) })
@@ -1597,7 +1599,11 @@ function drawSoloChoice() {
     h("span", { class: "toggle", "aria-hidden": "true" }, h("span", { class: "knob" })),
     h("span", {}, "🔒 " + t("objectives_title")));
   const hint = fams.length < 2 || ready ? "" : t("solo_no_ai");   // only when no AI knows the pair
+  // back to the page that opened the demo (the proposal leaves its address in sessionStorage,
+  // so the game never names it): shown only when the demo was opened from there
+  const back = sessionStorage.getItem("origami.back");
   app.replaceChildren(h("div", { class: "lobby solo-choose" },
+    back ? h("a", { class: "solo-back", href: back }, "← " + t("solo_back")) : null,
     h("p", { class: "muted" }, t("solo_choose_families")),
     h("div", { class: "solo-fams" }, ...FAMILIES.map(familyButton)),
     h("div", { class: "chips solo-chars locked" }, ...CHARACTERS.map(characterButton)),

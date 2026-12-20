@@ -316,7 +316,7 @@ async function solo(deps: Deps, body: Record<string, any>) {
     room.people[me.pub] = me;
     room.owner = me.pub;
     room.config = { families, characters, objectives: false,
-      bots: [{ kind: "ai", ai: chosen.id, name: "" }] };   // "": called by the AI's name
+      bots: [{ kind: "ai", ai: chosen.id, name: "Andrea" }] };   // the demo's AI is called Andrea
     await start(deps, room);   // (it checks that this AI plays this game)
     return { room: id, token: me.token, view: view(room, me, now, []) };
   });
@@ -379,6 +379,7 @@ export async function handle(deps: Deps, id: string, body: Record<string, any>) 
       }
       case "profile": {
         me = needPerson(room, body.token);
+        if (body.name != null && id.startsWith(SOLO_PREFIX)) throw new RoomError(403, "not_allowed");   // the demo
         if (body.name != null) {
           const name = cleanName(body.name);
           if (!name) throw new RoomError(400, "name_required");
@@ -483,8 +484,9 @@ export async function handle(deps: Deps, id: string, body: Record<string, any>) 
         me.lastSeen = now;
         break;
       }
-      case "rename": {    // your own seat, or a computer player's
+      case "rename": {    // your own seat, or a computer player's (not in the demo: names stay)
         me = needPerson(room, body.token);
+        if (id.startsWith(SOLO_PREFIX)) throw new RoomError(403, "not_allowed");
         const n = Number(body.seat);
         const target = room.seats[n];
         if (!target || (target.kind === "human" && target.pub !== me.pub)) throw new RoomError(403, "not_allowed");
