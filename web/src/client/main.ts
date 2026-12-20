@@ -10,7 +10,7 @@
 import { t, setLang, lang, familyName } from "./i18n.ts";
 import { familyIcon, familyMarker, rich } from "./symbols.ts";
 import { music, musicOn, play, playMove, soundOn, toggleMusic, toggleSound } from "./sounds.ts";
-import { plan, fly, fresh, animationsOn, busyMs, reduceMotion, toggleAnimations } from "./animate.ts";
+import { plan, fly, fresh, animationsOn, busyMs, reduceMotion, toggleAnimations, keepLandingHidden } from "./animate.ts";
 import { chosenObjectives, deckContents, hasObjectives, objectivesCount, objectivesSuffix, withoutObjectives } from "../engine/cards.ts";
 import { OBJECTIVES } from "../engine/objectives.ts";
 import { STARTING_FOLDS } from "../engine/state.ts";
@@ -302,6 +302,7 @@ function render(force = false) {
   else if (view.phase === "lobby") { lastLine = lastHand = null; renderLobby(); }
   else renderGame();
   window.scrollTo(0, scroll);
+  keepLandingHidden();   // (redrawn while a card flies: its landing spot stays empty)
   fly();   // cards noted by planMove move from where they were to where they are now
   cueSounds();
   if (inspecting !== null) drawInspector();   // the zoomed-in player follows the game

@@ -50,7 +50,11 @@ export function plan(from: Element | null, image: string | null, to: () => Eleme
  *  not be stretched to the whole area, its picture cropped). */
 function cardSized(el: Element): DOMRect {
   const rect = el.getBoundingClientRect();
-  if (el.matches(".card, .bk")) return rect;
+  if (el.matches(".card")) return rect;
+  if (el.matches(".bk")) {        // a face-down card in a hand: narrower; a real card's shape there
+    const w = rect.height * 5 / 7;
+    return new DOMRect(rect.left + rect.width / 2 - w / 2, rect.top, w, rect.height);
+  }
   const ref = document.querySelector(".line .card")?.getBoundingClientRect();
   const w = ref?.width || 70, hgt = ref?.height || 98;
   return new DOMRect(rect.left + rect.width / 2 - w / 2, rect.top + rect.height / 2 - hgt / 2, w, hgt);
@@ -79,9 +83,11 @@ export function fly() {
     const to = cardSized(target);
     // the card where it lands (the discard pile's top, your hand's new card...) shows up only
     // when the flying copy gets there, not before
-    if (target.matches(".card") && target instanceof HTMLElement) {
-      target.style.visibility = "hidden";
-      window.setTimeout(() => { target.style.visibility = ""; }, delay + FLY_MS);
+    if (target.matches(".card")) {
+      landing.push({ x: to.left + to.width / 2, y: to.top + to.height / 2, label: target.getAttribute("aria-label") ?? "",
+        until: performance.now() + delay + FLY_MS });
+      keepLandingHidden();
+      window.setTimeout(keepLandingHidden, delay + FLY_MS + 20);
     }
     // the flying copy is as big as the card was; it shrinks or grows to the landing spot
     const w = f.from.width, hgt = f.from.height;
@@ -104,9 +110,24 @@ export function fly() {
     ghost.animate([
       { transform: "translate(0, 0) scale(1) rotate(0deg)", opacity: 1 },
       { transform: `translate(${dx / 2}px, ${dy / 2 - lift}px) scale(${(1 + scale) / 2}) rotate(${dx > 0 ? 6 : -6}deg)`, opacity: 1, offset: 0.5 },
-      { transform: `translate(${dx}px, ${dy}px) scale(${scale}) rotate(0deg)`, opacity: 0.6 },
+      { transform: `translate(${dx}px, ${dy}px) scale(${scale}) rotate(0deg)`, opacity: 1 },
     ], { duration: FLY_MS, delay, easing: "cubic-bezier(.3,.7,.3,1)" }).finished.finally(() => ghost.remove());
     if (delay) window.setTimeout(() => { ghost.style.visibility = ""; }, delay);
+  }
+}
+
+/** The cards where a flight is landing: hidden until it gets there. Remembered by place and
+ *  name, not as elements: the page may be redrawn meanwhile (a new element, the same card). */
+let landing: { x: number; y: number; label: string; until: number }[] = [];
+export function keepLandingHidden() {
+  const now = performance.now();
+  landing = landing.filter((l) => l.until > now);
+  for (const el of document.querySelectorAll<HTMLElement>(".card")) {
+    if (el.classList.contains("landing")) el.classList.remove("landing");
+  }
+  for (const l of landing) {
+    const el = document.elementFromPoint(l.x, l.y)?.closest<HTMLElement>(".card");
+    if (el && (el.getAttribute("aria-label") ?? "") === l.label) el.classList.add("landing");
   }
 }
 
