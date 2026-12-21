@@ -330,7 +330,8 @@ function render(force = false) {
   else if (view.phase === "lobby") { lastLine = lastHand = null; renderLobby(); }
   else renderGame();
   // whose the game is: at the bottom of the page; on the table look, of the side panel
-  (document.querySelector(".desk .side") ?? app).append(rights());
+  // (not in the demo: the page that opens it already says whose the game is)
+  if (!SOLO) (document.querySelector(".desk .side") ?? app).append(rights());
   window.scrollTo(0, scroll);
   stillComingIn(coming);
   keepLandingHidden();   // (redrawn while a card flies: its landing spot stays empty)
