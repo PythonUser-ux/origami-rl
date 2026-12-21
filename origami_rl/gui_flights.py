@@ -241,6 +241,6 @@ class Flights:
             rect = pygame.Rect(round(x), round(y), round(w), round(h))
             pygame.draw.rect(surface, (10, 40, 25), rect.move(4, 6), border_radius=6)
             if f.card is None:
-                images.blit_back(surface, rect)
+                images.blit_back(surface, rect, named=True)   # the deck's back, all the way
             else:
                 images.blit_card(surface, f.card, rect)

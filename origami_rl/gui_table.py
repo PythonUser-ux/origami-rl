@@ -100,10 +100,12 @@ class Images:
         surface.blit(self.card(card, rect.size, copies), rect)
         self.drawn.append(("card", card, rect, copies))
 
-    def blit_back(self, surface, rect) -> None:
+    def blit_back(self, surface, rect, named: bool | None = None) -> None:
+        """A card back. named: with "ORIGAMI" on it (default: only big backs; a flying card
+        from the deck keeps it at every size, so it stays the deck's back all the way)."""
         rect = pygame.Rect(rect)
-        surface.blit(self.back(rect.size), rect)
-        self.drawn.append(("back", rect))
+        surface.blit(self.back(rect.size, named), rect)
+        self.drawn.append(("back", rect, named))
 
     def ring(self, surface, color, rect, width, radius) -> None:
         """A glowing outline around a card (drawn again, sharp, by sharpen)."""
@@ -129,7 +131,7 @@ class Images:
             if item[0] == "card":
                 window.blit(self.card(item[1], spot.size, item[3]), spot)
             elif item[0] == "back":
-                window.blit(self.back(spot.size), spot)
+                window.blit(self.back(spot.size, item[2]), spot)
             elif item[0] == "ring":
                 _, _, color, width, radius = item
                 pygame.draw.rect(window, color, spot, width=max(1, round(width * sx)),
@@ -178,16 +180,22 @@ class Images:
             surface.blit(self.font.render(line, True, (20, 20, 20)), (12, 12 + 22 * i))
         return surface
 
-    def back(self, size: tuple[int, int]) -> pygame.Surface:
+    def back(self, size: tuple[int, int], named: bool | None = None) -> pygame.Surface:
         """The back of a card (the deck, the opponent's hidden hand)."""
-        key = ("<back>", size)
+        if named is None:
+            named = size[0] >= 90   # only big backs get the name, small ones overlap
+        key = ("<back>", size, named)
         if key not in self._sized:
             surface = pygame.Surface(size, pygame.SRCALPHA)
             pygame.draw.rect(surface, (35, 60, 120), surface.get_rect(), border_radius=8)
             pygame.draw.rect(surface, (220, 200, 120), surface.get_rect().inflate(-8, -8),
                              width=2, border_radius=6)
-            if size[0] >= 90:  # only big backs get the name, small ones overlap
+            if named:
                 label = self.font.render("ORIGAMI", True, (220, 200, 120))
+                room = max(1, size[0] - 18)
+                if label.get_width() > room:   # a smaller card: the word shrinks with it
+                    label = pygame.transform.smoothscale(
+                        label, (room, max(1, round(label.get_height() * room / label.get_width()))))
                 surface.blit(label, label.get_rect(center=surface.get_rect().center))
             else:
                 pygame.draw.circle(surface, (220, 200, 120), (size[0] // 2, size[1] // 2), 8, 2)
@@ -392,7 +400,7 @@ class Screen:
 
         # Middle: deck, discard pile, Draw Line, card being played
         self.text(t("deck", n=len(s.deck)), (20, MID_Y - 24), self.small)
-        self.images.blit_back(self.surface, ((20, MID_Y), BIG))
+        self.images.blit_back(self.surface, ((20, MID_Y), BIG), named=True)
         draw = next((a for a in legal if isinstance(a, StartDraw)), None)
         # Drawing = clicking a Draw Line card (below). The deck is clicked only to draw
         # with Nobile giallo's "replace a line card first", which a card click skips.
