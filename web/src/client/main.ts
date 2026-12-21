@@ -986,12 +986,16 @@ function renderGame() {
   // the table look: a question about your cards (which to pass, discard...) is written right of
   // your hand, as in the game window; "Your turn!" stays in the panel
   const asking = desk && mine && !replaying && !over && !!d && d.kind !== "main" && !!question(d, g);
-  const ask = asking ? h("div", { class: "hand-ask" }, h("p", {}, ...rich(question(d, g) + causeText(d), familyName))) : null;
+  // ...and its few buttons ("Use the effect", "Don't use") with it, on the table (as in the game
+  // window); a long list stays in the side panel
+  const onTable = asking && panel.length <= 4;
+  const ask = asking ? h("div", { class: "hand-ask" }, h("p", {}, ...rich(question(d, g) + causeText(d), familyName)),
+    onTable && panel.length ? h("div", { class: "actions" }, ...panel.map((x) => actionButton(x, g))) : null) : null;
   const told = notices.length && !over ? h("section", { class: "notices" }, ...notices.map((n) => h("p", {}, "⚠ " + n))) : null;
   const prompt = replaying ? replayBox(g) : over ? finalRanking() : h("section", { class: `prompt${mine ? " mine" : ""}` },
     asking ? null : h("p", {}, ...(mine ? rich(question(d, g) + causeText(d), familyName) : [t("waiting_for", { name: view.seats[g.decider]?.name ?? "" })])),
     me < 0 ? h("small", { class: "muted" }, t("watching")) : null,
-    mine ? h("div", { class: "actions" }, ...panel.map((x) => actionButton(x, g)),
+    mine ? h("div", { class: "actions" }, ...(onTable ? [] : panel.map((x) => actionButton(x, g))),
       g.canUndo ? h("button", { type: "button", class: "btn act undo", onclick: () => act({ op: "undo" }) }, t("undo")) : null) : null);
 
   const admin = view.you.admin && view.phase === "playing" && !replaying ? h("section", { class: "admin-bar" },
@@ -1413,7 +1417,7 @@ function describe(a: Any, g: Any = view.game): string {
   switch (a.t) {
     case "StartDraw": return t("a_draw");
     case "Pass": return d?.kind === "pay" ? t("a_done_paying") : d?.kind === "draw" ? t("a_stop")
-      : d?.kind === "objective" ? t("dont_claim") : t("a_pass");
+      : d?.kind === "objective" ? t("dont_claim") : d?.kind === "use_effect" ? t("dont_use") : t("a_pass");
     case "UseEffect": return t("a_use_effect");
     case "PlayDiscard": return t("a_play_discard");
     case "FishDraw": return t("a_fish");
@@ -1452,6 +1456,8 @@ function causeText(d: Any): string {
   // (placing the card you play is not any card's effect: playing a card always ends so)
   if (!d?.cause || ["main", "hand_limit", "objective", "place"].includes(d.kind)) return "";
   const { seat, card } = d.cause;
+  // the question already names that card of yours ("Use Rana dorata's effect?"): nothing to add
+  if (seat === view.me && question(d, view.game).includes(card)) return "";
   // a Character belongs to nobody: its coming into play is the cause
   if (isCharacter(card)) return " " + t("cause_character", { card });
   return " " + (seat === view.me ? t("cause_yours", { card })

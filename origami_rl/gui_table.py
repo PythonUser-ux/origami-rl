@@ -984,6 +984,9 @@ def cause_text(game: Controller) -> str:
     if cause is None or game.state.pending[-1].kind in ("objective", PLACE):
         return ""
     seat, card = cause
+    # the question already names that card of yours ("Use Rana dorata's effect?"): nothing to add
+    if seat == YOU and card in describe_decision(game.state):
+        return ""
     if is_character(card):   # a Character belongs to nobody: its coming into play is the cause
         return " " + t("cause_character", card=card)
     if seat == YOU:

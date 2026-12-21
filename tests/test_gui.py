@@ -1254,5 +1254,10 @@ def test_placing_names_no_card_and_a_character_belongs_to_nobody():
         assert "personaggio Musicista rosso" in text and "tua" not in text
         game.state.pending[-1] = Decision(CHOOSE_PLAY, player=YOU, cause=(YOU, "Razza"))
         assert "Razza" in cause_text(game)     # an origami's effect still says whose it is
+        from origami_rl.engine.cards import ALL_CARDS
+        from origami_rl.engine.state import USE_EFFECT
+        game.state.pending[-1] = Decision(USE_EFFECT, player=YOU, card=ALL_CARDS["Rana dorata"],
+                                          cause=(YOU, "Rana dorata"))
+        assert cause_text(game) == ""          # "Use Rana dorata's effect?" says it already
     finally:
         set_language(before)
