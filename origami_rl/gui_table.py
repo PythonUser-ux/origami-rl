@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pygame
 
-from origami_rl.engine.cards import Card
+from origami_rl.engine.cards import Card, is_character
 from origami_rl.engine.objectives import OBJECTIVES
 from origami_rl.engine.rules import (
     Action, Discard, Give, Pass, Pay, Pick, Place, PlayCard, PlayDiscard, StartDraw, Take,
@@ -17,7 +17,7 @@ from origami_rl.engine.rules import (
     hand_limit, hand_limit_changes, HAND_SIZE_LIMIT,
 )
 from origami_rl.engine.state import (
-    CHOOSE_PLAY, DISCARD_POOL, DRAW, MAIN, PAY, REPLACE_LINE, TAKE, TAKE_OR_PLAY,
+    CHOOSE_PLAY, DISCARD_POOL, DRAW, MAIN, PAY, PLACE, REPLACE_LINE, TAKE, TAKE_OR_PLAY,
     GameState,
 )
 from origami_rl.i18n import LANGUAGES, get_language, set_language, t
@@ -980,9 +980,12 @@ def cause_text(game: Controller) -> str:
     if top is not None and top.kind == "hand_limit":
         return hand_limit_why(game, top.player)
     # (the Objectives come at the end of a turn, not from a card)
-    if cause is None or game.state.pending[-1].kind == "objective":
+    # (placing the card you play is not any card's effect: playing a card always ends so)
+    if cause is None or game.state.pending[-1].kind in ("objective", PLACE):
         return ""
     seat, card = cause
+    if is_character(card):   # a Character belongs to nobody: its coming into play is the cause
+        return " " + t("cause_character", card=card)
     if seat == YOU:
         return " " + t("cause_yours", card=card)
     return " " + t("cause_other", card=card, name=game.name(seat))

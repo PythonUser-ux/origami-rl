@@ -1236,3 +1236,23 @@ def test_an_others_card_that_hits_you_without_asking_leaves_a_notice():
             elif not game.advance_one():
                 game.choose(rng.choice(game.legal()))
     raise AssertionError("no game had another player's Colomba, Leprecauno or Renna")
+
+
+def test_placing_names_no_card_and_a_character_belongs_to_nobody():
+    from origami_rl.engine.state import CHOOSE_PLAY, PLACE, Decision
+    from origami_rl.gui_table import YOU, cause_text
+    from origami_rl.i18n import get_language, set_language
+    before = get_language()
+    set_language("it")
+    try:
+        game = Controller("sea_x3", 1, "random")
+        game.state.pending.append(Decision(PLACE, player=YOU, cause=(YOU, "Musicista rosso")))
+        assert cause_text(game) == ""          # placing the card you play is nobody's effect
+        game.state.pending[-1] = Decision(CHOOSE_PLAY, player=YOU, source="line", free=True,
+                                          optional=True, cause=(YOU, "Musicista rosso"))
+        text = cause_text(game)
+        assert "personaggio Musicista rosso" in text and "tua" not in text
+        game.state.pending[-1] = Decision(CHOOSE_PLAY, player=YOU, cause=(YOU, "Razza"))
+        assert "Razza" in cause_text(game)     # an origami's effect still says whose it is
+    finally:
+        set_language(before)

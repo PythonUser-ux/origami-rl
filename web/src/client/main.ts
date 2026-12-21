@@ -1439,11 +1439,20 @@ function describe(a: Any, g: Any = view.game): string {
 
 /** The question for a decision: the same words as the Python game (play.py). */
 /** " (because of Mario's Zebra)": which card, and whose, the question comes from. */
+/** Is this card name a Character ("Musicista rosso")? */
+function isCharacter(name: string): boolean {
+  const m = /^(.*) (giallo|rosso)$/.exec(name);
+  return !!m && CHARACTERS.includes(m[1]);
+}
+
 function causeText(d: Any): string {
   if (d?.kind === "hand_limit") return handLimitWhy(view.game?.players?.[view.me]);
   // (the Objectives come at the end of a turn, not from a card)
-  if (!d?.cause || ["main", "hand_limit", "objective"].includes(d.kind)) return "";
+  // (placing the card you play is not any card's effect: playing a card always ends so)
+  if (!d?.cause || ["main", "hand_limit", "objective", "place"].includes(d.kind)) return "";
   const { seat, card } = d.cause;
+  // a Character belongs to nobody: its coming into play is the cause
+  if (isCharacter(card)) return " " + t("cause_character", { card });
   return " " + (seat === view.me ? t("cause_yours", { card })
     : t("cause_other", { card, name: view.seats[seat]?.name ?? "" }));
 }

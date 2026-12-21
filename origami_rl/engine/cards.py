@@ -182,6 +182,12 @@ CHARACTER_PAIRS = {name: (_character(name, "giallo"), _character(name, "rosso"))
                    for name in CHARACTER_NAMES}
 
 
+def is_character(name: str) -> bool:
+    """Is this card name a Character ("Musicista rosso")?"""
+    base, _, colour = name.rpartition(" ")
+    return colour in ("giallo", "rosso") and base in CHARACTER_NAMES
+
+
 def other_version(card: Card) -> Card:
     """The other colour of the same Character."""
     yellow, red = CHARACTER_PAIRS[card.name.rsplit(" ", 1)[0]]
