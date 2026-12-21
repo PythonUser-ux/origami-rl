@@ -1718,7 +1718,7 @@ function drawSoloChoice() {
     h("p", { class: "muted center" }, t("solo_locked")),
     h("button", { class: "btn primary solo-play", type: "button", disabled: ready ? null : "",
       onclick: () => startSolo({ families: fams, characters: chars }) }, t("solo_play")),
-    hint ? h("p", { class: "muted center" }, hint) : null, rights()));
+    hint ? h("p", { class: "muted center" }, hint) : null));
 }
 
 /** Whose the game is: a small line at the bottom of every screen. */
