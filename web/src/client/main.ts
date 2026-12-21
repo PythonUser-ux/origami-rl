@@ -328,6 +328,8 @@ function render(force = false) {
   if (!view.you) renderJoin();
   else if (view.phase === "lobby") { lastLine = lastHand = null; renderLobby(); }
   else renderGame();
+  // whose the game is: at the bottom of the page; on the table look, of the side panel
+  (document.querySelector(".desk .side") ?? app).append(rights());
   window.scrollTo(0, scroll);
   stillComingIn(coming);
   keepLandingHidden();   // (redrawn while a card flies: its landing spot stays empty)
@@ -1700,7 +1702,12 @@ function drawSoloChoice() {
     h("p", { class: "muted center" }, t("solo_locked")),
     h("button", { class: "btn primary solo-play", type: "button", disabled: ready ? null : "",
       onclick: () => startSolo({ families: fams, characters: chars }) }, t("solo_play")),
-    hint ? h("p", { class: "muted center" }, hint) : null));
+    hint ? h("p", { class: "muted center" }, hint) : null, rights()));
+}
+
+/** Whose the game is: a small line at the bottom of every screen. */
+function rights() {
+  return h("footer", { class: "rights" }, t("rights_note"));
 }
 
 async function startSolo(choice: SoloGame | null) {

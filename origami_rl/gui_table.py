@@ -185,7 +185,12 @@ class Images:
         if named is None:
             named = size[0] >= 90   # only big backs get the name, small ones overlap
         key = ("<back>", size, named)
-        if key not in self._sized:
+        if key not in self._sized and (CARD_DIR / "_back.png").exists():
+            # the real cards' back, from a photo (tools/extract_cards.py --retake _back)
+            if "<back>" not in self._original:
+                self._original["<back>"] = pygame.image.load(CARD_DIR / "_back.png").convert_alpha()
+            self._sized[key] = pygame.transform.smoothscale(self._original["<back>"], size)
+        if key not in self._sized:   # (no photo: a drawn stand-in)
             surface = pygame.Surface(size, pygame.SRCALPHA)
             pygame.draw.rect(surface, (35, 60, 120), surface.get_rect(), border_radius=8)
             pygame.draw.rect(surface, (220, 200, 120), surface.get_rect().inflate(-8, -8),
