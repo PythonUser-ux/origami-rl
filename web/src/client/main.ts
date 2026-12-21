@@ -674,7 +674,7 @@ const aiOwnName = (s: Any) => s.kind === "ai" ? (s.aiName || view?.catalog?.find
   : t("opp_" + s.kind);
 
 /** Seats with no name typed (computer players) get their AI's own name, numbered when two
- *  would be the same ("Goloso 1", "Goloso 2"), as in the game window. */
+ *  would be the same ("Avido 1", "Avido 2"), as in the game window. */
 function nameSeats(v: Any) {
   const unnamed = (v?.seats ?? []).filter((s: Any) => !s.name && s.kind !== "human");
   for (const s of unnamed) {

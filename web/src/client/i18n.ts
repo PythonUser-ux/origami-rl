@@ -127,7 +127,7 @@ const IT: Texts = {
   filter_families: "Famiglie", n_players: "{n} giocatori", show_all: "Mostra tutte", n_families: "Numero di famiglie", filter_with: "con", filter_without: "senza",
   no_ai_fits: "Nessuna IA allenata corrisponde a questi filtri.",
   you: "Tu", your_name: "Il tuo nome", name_optional: "Nome (facoltativo)",
-  opp_human: "Un amico (link d'invito)", opp_random: "Casuale", opp_greedy: "Goloso", opp_ai: "IA",
+  opp_human: "Un amico (link d'invito)", opp_random: "Casuale", opp_greedy: "Avido", opp_ai: "IA",
   create: "Crea la partita",
   join_title: "Origami", join: "Entra", room_full: "Tutti i posti sono occupati.",
   waiting: "In attesa dei giocatori", invite_help: "Manda questo link a chi gioca con te.",
