@@ -275,6 +275,7 @@ function choose(n: number, confirmed = false) {
 async function quickDraw(startN: number, name: string) {
   // one request: the server draws, says no to Nobile giallo's replacement, and takes the card
   playMove("Take", false);
+  planMove(view.me, { t: "Take", card: { name } });   // its flight (the first draw of a turn too)
   await act({ op: "act", action: startN, take: name });
 }
 
